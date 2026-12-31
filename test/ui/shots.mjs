@@ -192,6 +192,20 @@ async function session(theme, width, flow) {
 				return out.stream;
 			};
 		}, on);
+	// End session: the red power button; below 300 px the header has none, the menu row does the same.
+	const endTap = async () => {
+		if (width <= 300) {
+			await tap("#menuBtn");
+			await tap(".sheet-panel .row", "End session");
+		} else await tap("#endBtn");
+		await sleep(300);
+	};
+	const endSheet = () =>
+		page.evaluate(() => ({
+			title: document.querySelector("#sheetTitle")?.textContent ?? "",
+			notes: [...document.querySelectorAll(".sheet-panel .note")].map((n) => n.textContent),
+			end: document.querySelector(".sheet-panel .btn.danger")?.textContent ?? "",
+		}));
 	const openApi = async () => {
 		await tap("#sessionBtn");
 		await tap(".sheet-panel .row", "api");
@@ -255,10 +269,17 @@ async function session(theme, width, flow) {
 				await closeSheet();
 			});
 			await step("end-session", async () => {
-				await tap("#menuBtn");
-				await tap(".sheet-panel .row", "End session");
+				await tap("#sessionBtn");
+				await tap(".sheet-panel .row", "web");
+				await sleep(500);
+				await endTap();
 				await shot("10b-end-session");
+				const s = await endSheet();
+				report.checks[`${tag} end a working session: asks`] = s;
 				await closeSheet();
+				if (s.title !== "End this session?" || !/pi is working/.test(s.notes[0]) || s.notes.some((n) => /last session/.test(n)) || s.end !== "Stop and end session")
+					throw new Error(`end sheet (working): ${JSON.stringify(s)}`);
+				await openApi();
 			});
 			await step("models", async () => {
 				// Below 300 px the header has no model chip; the menu's Model row opens the same sheet.
@@ -653,6 +674,29 @@ async function session(theme, width, flow) {
 				report.checks[`${tag} new session started on the box`] = spawned;
 				if (spawned.length !== 1 || spawned[0] !== "spawn hetzner-box /home/you/api") throw new Error(`spawn log: ${JSON.stringify(spawned)}`);
 				await shot("m10-started-on-box");
+			});
+			// The new box session is idle and not the box's last: it ends on the tap. Then deploy is the box's
+			// last session: ending it asks, since the phone would lose the box.
+			await step("end without asking", async () => {
+				const before = buf.length;
+				await endTap();
+				const asked = await page.evaluate(() => !document.querySelector("#sheet").hidden);
+				await page.waitForFunction(() => [...document.querySelectorAll(".toast")].some((t) => t.textContent.includes("Session ended")), { timeout: 10000 });
+				const ended = buf.slice(before).match(/shutdown .*/g) ?? [];
+				report.checks[`${tag} end an idle session that isn't the last: no question`] = { asked, ended };
+				if (asked || ended.length !== 1 || !/^shutdown f-new\d+$/.test(ended[0])) throw new Error(`end without asking: ${JSON.stringify({ asked, ended })}`);
+			});
+			await step("end the last session on a computer", async () => {
+				await tap("#sessionBtn");
+				await tap(".sheet-panel .row", "deploy");
+				await sleep(500);
+				await endTap();
+				await shot("m11-end-last-session");
+				const s = await endSheet();
+				report.checks[`${tag} end the box's last session: asks`] = s;
+				await closeSheet();
+				if (s.notes.some((n) => /pi is working/.test(n)) || !/last session sharing from hetzner-box/.test(s.notes[0]) || s.end !== "End session")
+					throw new Error(`end sheet (last): ${JSON.stringify(s)}`);
 			});
 		}
 

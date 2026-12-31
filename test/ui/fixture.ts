@@ -221,7 +221,7 @@ function link(f: Fake, cfg: typeof config | typeof boxConfig, secret: string): v
 				return { name: nf.info.name, paneId: `p${n}` };
 			}
 			if (m === "commands") return [{ name: "review", description: "Review the current diff" }, { name: "compact", description: "Compact the conversation context" }];
-			// "End session" in the menu: the session leaves the list, as a real pi that quits.
+			// End session (header button or menu): the session leaves the list, as a real pi that quits.
 			if (m === "shutdown") {
 				console.log(`shutdown ${f.info.agent}${p.abort ? " (stopped first)" : ""}`);
 				setTimeout(() => f.link?.stop(), 200);

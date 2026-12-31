@@ -1138,6 +1138,7 @@
 		const info = S.agents.get(S.current);
 		const dot = $("statusDot");
 		$("menuBtn").hidden = !S.device;
+		$("endBtn").hidden = !S.device || !info;
 		const others = sortedAgents().filter((a) => a.agent !== S.current && urgency(a) === 0).length;
 		$("top").classList.toggle("bare", !S.device);
 		if (!info) {
@@ -1717,7 +1718,7 @@
 				"",
 				"refresh",
 			);
-			if (S.current) add("End session", endSessionSheet, "danger", "logout", "Quit pi on your computer; /resume opens it again");
+			if (S.current) add("End session", endSession, "danger", "power", "Quit pi on your computer; /resume opens it again");
 			section(body, "Notifications");
 			if (window.PiNative) {
 				// The app's own notifications (APNs, native/ios/BRIDGE.md `push.*`): the permission is asked on this tap.
@@ -1800,38 +1801,65 @@
 	/** Sessions ended from this phone: their "gone" says so instead of "stopped sharing". */
 	const ending = new Set();
 
-	/** Ends the session on screen as /quit does in its terminal; while pi works, stopping it first. */
-	function endSessionSheet() {
+	/** The sessions sharing from agent's computer, agent included. */
+	const sessionsOn = (agent) => [...S.agents.values()].filter((a) => fleet.machineOf(a.agent) === fleet.machineOf(agent));
+
+	/**
+	 * Ends the session on screen as /quit does in its terminal (header button, menu). It asks first only when
+	 * that matters: pi is busy (working, or waiting for an answer: ending stops that run), or this is the last
+	 * session sharing from its computer (the hub ends with it, and this app can't reach that computer until
+	 * pi starts there again). Otherwise it ends on the tap; /resume opens the conversation again.
+	 */
+	function endSession() {
 		const agent = S.current;
 		const info = S.agents.get(agent);
-		if (!info) return;
-		const working = info.status === "working";
+		if (!info || ending.has(agent)) return;
+		const busy = info.status !== "idle";
+		const last = sessionsOn(agent).length <= 1;
+		if (busy || last) return endSessionSheet(agent, info, busy, last);
+		closeSheet();
+		void stopSession(agent, info, false);
+	}
+
+	/** Asks pi to quit; `abort` stops a run first. False when pi refused or the computer is out of reach. */
+	async function stopSession(agent, info, abort) {
+		// Marked before the call: pi may be gone before its answer arrives.
+		ending.add(agent);
+		try {
+			await call("shutdown", { abort }, agent);
+			toast(`Ending ${info.name}\u2026`);
+			return true;
+		} catch (e) {
+			ending.delete(agent);
+			toast(e.message, "error");
+			return false;
+		}
+	}
+
+	function endSessionSheet(agent, info, busy, last) {
+		const where = several() ? machineName(agent) : S.device?.host || "";
 		openSheet(
 			(body) => {
-				body.appendChild(
-					el(
-						"p",
-						"note",
-						working
-							? "pi is working. Ending it stops what it is doing now, then quits pi on your computer. The conversation is saved: /resume opens it again."
-							: "pi quits on your computer. The conversation is saved: /resume opens it again.",
-					),
-				);
+				const say = (text) => body.appendChild(el("p", "note", text));
+				if (busy)
+					say(
+						info.status === "working"
+							? "pi is working. Ending the session stops what it is doing now."
+							: "pi is waiting for an answer. Ending the session stops this run.",
+					);
+				if (last)
+					say(
+						`This is the last session sharing from ${where || "this computer"}. Once it ends, this app can't reach ${where || "it"} until you start pi there again.`,
+					);
+				say("pi quits on your computer. The conversation is saved: /resume opens it again.");
 				const cancel = el("button", "btn", "Cancel");
 				cancel.onclick = closeSheet;
 				const end = el("button", "btn danger");
-				end.append(icon("logout"), working ? "Stop and end session" : "End session");
+				end.append(icon("power"), busy ? "Stop and end session" : "End session");
 				end.onclick = async () => {
 					end.disabled = true;
-					try {
-						await call("shutdown", { abort: working }, agent);
-						ending.add(agent);
-						closeSheet();
-						toast(`Ending ${info.name}…`);
-					} catch (e) {
-						end.disabled = false;
-						toast(e.message, "error");
-					}
+					if (await stopSession(agent, info, busy)) closeSheet();
+					else end.disabled = false;
 				};
 				body.append(cancel, end);
 			},
@@ -2540,6 +2568,7 @@
 		new ResizeObserver(() => document.documentElement.style.setProperty("--composer-h", `${composer.offsetHeight || 0}px`)).observe(composer);
 		$("sessionBtn").onclick = () => S.device && sessionsSheet();
 		$("modelBtn").onclick = modelSheet;
+		$("endBtn").onclick = endSession;
 		$("menuBtn").onclick = () => {
 			if (!S.device) return;
 			const before = JSON.stringify([S.push.native, S.consent]);

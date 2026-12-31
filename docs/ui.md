@@ -45,7 +45,7 @@ Weights are 500/550/600/650/700. Titles get `letter-spacing: -.01em`. Numbers th
   | Full-width buttons | 50 |
   | Voice-mode buttons | 68–72 |
 
-  Never shrink a target to fit a narrow screen; drop a label instead. For example, `.stop-btn` loses its text at 360 px. Below 300 px (the iOS app narrows the viewport to ~244 px at the largest text sizes) the header drops the model chip and the menu shows a **Model** row instead, so the session name keeps the room; nothing may scroll sideways (`shots` fails on it). Check narrow work with `npm run shots -- --width 244,275,320`.
+  Never shrink a target to fit a narrow screen; drop a label instead. For example, `.stop-btn` loses its text at 360 px. Below 300 px (the iOS app narrows the viewport to ~244 px at the largest text sizes) the header drops the model chip and the End session button (the menu shows a **Model** row instead and keeps **End session**), so the session name keeps the room; nothing may scroll sideways (`shots` fails on it). Check narrow work with `npm run shots -- --width 244,275,320`.
 - Every fixed edge adds `--safe-t` / `--safe-b`, except the composer while the on-screen keyboard is up (`html.kb`, set by `keyboard()` in `app.js` from the iPhone app's `keyboard` call or `visualViewport`): iOS keeps `safe-area-inset-bottom` at 34 px with the keyboard open, so the app shrinks to the visible height (`--kb`) and the composer sits 8 px above the keyboard, also when the field was focused from code (after a dictation), when WebKit wouldn't scroll it into view. The empty-session greeting steps aside meanwhile. Nothing relies on the keyboard's Done (the iPhone app hides that bar): a swipe down on the transcript puts the keyboard away, as do sending and the web blurring the field. `shots` checks all of it with an emulated 34 px inset and a simulated keyboard.
 
 ### 2.3 Colour
@@ -115,7 +115,7 @@ Current set: `chev-down chev-right more plus arrow-up arrow-down stop mic-off mi
 ## 3. Layout of the app
 
 ```
-header#top      session button (dot · name · status line) · model pill · menu
+header#top      session button (dot · name · status line) · model pill · end session (red power) · menu
 .attention      another session's question (amber bar)        ← under the header
 main#scroller   transcript (.msg.user bubbles, .msg.assistant flush, .tool rows)
 #prompts        pi's question card(s) above the composer      ← what needs you, in the thumb zone
@@ -138,7 +138,7 @@ The helpers are in `web/app.js`. `voice.js` gets them through `window.PiMobile`.
 | Two-way choice | `.seg` with `button[aria-pressed]`; `.seg.wide` in sheets | Exactly two or three short options; the selected one uses `--seg-on` + `--shadow-1` |
 | Several choices | `.chips` | A short set of equal options, e.g. thinking levels |
 | pi's question | `.prompt` (`.eyebrow` "pi asks", `.ptitle`, `.pmsg`, `.pact`, `.pfoot`) | The same card in the transcript and in voice mode. Two answers side by side; more go in a column (`.pact.col`). Primary is accent; irreversible is `.danger` and names the action ("Yes, do it") |
-| Buttons | `.btn` / `.btn.primary` / `.btn.danger` (full width), `.pill` / `.pill.primary`, `.icon-btn`, `.stop-btn`, `.send.ready` | At most one primary per view. `.btn.danger` is a destructive confirmation (End session) and sits after the safe `.btn`. Icon-only buttons need `aria-label` |
+| Buttons | `.btn` / `.btn.primary` / `.btn.danger` (full width), `.pill` / `.pill.primary`, `.icon-btn`, `.stop-btn`, `.send.ready` | At most one primary per view. `.btn.danger` is a destructive confirmation (End session) and sits after the safe `.btn`. The header's `.end-btn` (red power icon) ends the session on the tap and asks first only when pi is busy or the session is the last on its computer (the phone loses that computer with it). Icon-only buttons need `aria-label` |
 | Composer's last button | `#voiceBtn.send.voice-go` ("Voice mode", waveform) and `#sendBtn.send` ("Send") in one spot; `updateSend()` in `app.js` shows exactly one | Empty composer: voice mode, the primary (accent fill). Text, an image or a draft: Send. Focus moves with the swap. While dictating, voice mode hides and keeps its place (`visibility: hidden`): the recorder's ✓ and ✕ are the actions, and the mic doesn't move under the finger. Composer buttons are 40 px discs with a 44 px touch area. The menu's Voice section also has **Voice mode** |
 | Status | `.dot.idle/.working/.waiting/.gone`, `.badge`, `.session-sub.waiting/.working` | Always next to words |
 | Banners | `.attention` (another session asks), `.banner` (connection), `.onboard` (one-time offer) | Under the header, one line, the whole bar is the target |
