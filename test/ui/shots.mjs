@@ -5,6 +5,7 @@
 //   npm run shots -- --out /tmp/s --width 390 --theme dark --only voice
 //   npm run shots -- --forced            forced colours (Windows high contrast)
 //   npm run shots -- --reduced           reduced motion
+//   npm run shots -- --jobs 4            four runs at once (each with its own fixture ports: --port + 2 per job)
 //
 // Flows: app (pairing, sessions, transcript, tools, questions, sheets, focus ring), voice (dictation and
 // every voice-mode state, settings, push to talk), draft (a long dictation forming into a draft with
@@ -34,6 +35,7 @@ const { values: opt } = parseArgs({
 		theme: { type: "string", default: "light,dark" },
 		only: { type: "string", default: "app,voice,draft,picker,machines,scan" },
 		port: { type: "string", default: "7979" },
+		jobs: { type: "string", default: "1" },
 		forced: { type: "boolean", default: false },
 		reduced: { type: "boolean", default: false },
 	},
@@ -71,11 +73,22 @@ const camera = join(tmpdir(), "pi-mobile-camera-qr.y4m");
 
 const report = { errors: [], axe: {}, checks: {} };
 
-async function session(theme, width, flow) {
-	const fx = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", FIXTURE, opt.port], { stdio: ["pipe", "pipe", "inherit"] });
+// Counts the page's requests still on their way (the event streams stay open, so they don't count), for settle().
+const TRACK_REQUESTS = `(() => {
+	window.__pending = 0;
+	const f = window.fetch;
+	window.fetch = function (...a) {
+		if (/\\/api\\/stream/.test(String(a[0]?.url ?? a[0]))) return f.apply(this, a);
+		window.__pending++;
+		return f.apply(this, a).finally(() => setTimeout(() => window.__pending--, 20));
+	};
+})();`;
+
+async function session(theme, width, flow, port = Number(opt.port)) {
+	const fx = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", FIXTURE, String(port)], { stdio: ["pipe", "pipe", "inherit"] });
 	let buf = "";
 	const link = await new Promise((resolve, reject) => {
-		fx.on("exit", (c) => reject(new Error(`fixture exited (${c}); is port ${opt.port} in use?`)));
+		fx.on("exit", (c) => reject(new Error(`fixture exited (${c}); is port ${port} in use?`)));
 		fx.stdout.on("data", (d) => {
 			buf += d;
 			const m = /this computer: (\S+)/.exec(buf);
@@ -99,6 +112,7 @@ async function session(theme, width, flow) {
 	const page = await browser.newPage();
 	// No speech or audio may reach whoever runs this: --mute-audio doesn't cover speechSynthesis on macOS.
 	await page.evaluateOnNewDocument(NO_SOUND);
+	await page.evaluateOnNewDocument(TRACK_REQUESTS);
 	await page.setViewport({ width, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
 	// Through CDP: puppeteer's emulateMediaFeatures refuses forced-colors.
 	const cdp = await page.createCDPSession();
@@ -120,8 +134,31 @@ async function session(theme, width, flow) {
 		fx.stdin.write(`${cmd}\n`);
 		await sleep(900);
 	};
+	// Instead of a fixed pause: until the page's requests are back, what moves has arrived and nothing scrolls any more
+	// (at most `cap` ms, so a long fade is caught on its way as before), then two frames. Looping animations don't count.
+	const settle = (cap) =>
+		page
+			.evaluate(
+				(cap) =>
+					new Promise((resolve) => {
+						const t0 = performance.now();
+						const frames = () => requestAnimationFrame(() => requestAnimationFrame(resolve));
+						const scrolled = () => [...document.querySelectorAll("#scroller, .sheet-panel")].map((e) => e.scrollTop).join();
+						let last = scrolled();
+						const wait = () => {
+							const now = scrolled();
+							const moving = now !== last || document.getAnimations().some((a) => a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime));
+							last = now;
+							if (performance.now() - t0 > cap || (!window.__pending && !moving)) return frames();
+							setTimeout(wait, 16);
+						};
+						setTimeout(wait, 60);
+					}),
+				cap,
+			)
+			.catch(() => sleep(cap));
 	const shot = async (name) => {
-		await sleep(400);
+		await settle(400);
 		await page.screenshot({ path: join(opt.out, `${tag}-${name}.png`) });
 		const found = await page.evaluate(async (src) => {
 			if (!window.axe) (0, eval)(src);
@@ -142,11 +179,13 @@ async function session(theme, width, flow) {
 	};
 	// Real taps, as a finger would: a scripted click() counts as keyboard use and shows focus rings.
 	const tap = async (sel, text) => {
+		// A tap while a list still glides after a swipe only stops it (no click), as on a phone: let it come to rest.
+		await settle(300);
 		const h = await page.waitForFunction((s, t) => [...document.querySelectorAll(s)].find((x) => x.offsetParent && (!t || x.textContent.includes(t))) || null, { timeout: 10000 }, sel, text);
 		const node = h.asElement();
 		await node.evaluate((e) => e.scrollIntoView({ block: "center" }));
 		await node.tap();
-		await sleep(350);
+		await settle(350);
 	};
 	const closeSheet = () => page.evaluate(() => document.querySelector(".sheet-backdrop")?.click()).then(() => sleep(300));
 	const step = async (name, fn) => {
@@ -783,13 +822,22 @@ async function session(theme, width, flow) {
 	}
 }
 
+const runs = [];
 for (const theme of opt.theme.split(","))
-	for (const width of opt.width.split(",").map(Number))
-		for (const flow of opt.only.split(",")) {
-			process.stdout.write(`${theme} ${width} ${flow}… `);
-			await session(theme, width, flow);
-			console.log("done");
+	for (const width of opt.width.split(",").map(Number)) for (const flow of opt.only.split(",")) runs.push({ theme, width, flow });
+// Each job has its own fixture (and its second computer on the next port) and its own browser.
+const jobs = Math.max(1, Math.min(runs.length, Number(opt.jobs) || 1));
+let next = 0;
+await Promise.all(
+	Array.from({ length: jobs }, async (_, job) => {
+		for (let i; (i = next++) < runs.length; ) {
+			const { theme, width, flow } = runs[i];
+			if (jobs === 1) process.stdout.write(`${theme} ${width} ${flow}… `);
+			await session(theme, width, flow, Number(opt.port) + job * 2);
+			console.log(jobs === 1 ? "done" : `${theme} ${width} ${flow} done`);
 		}
+	}),
+);
 
 writeFileSync(join(opt.out, "report.json"), `${JSON.stringify(report, null, 1)}\n`);
 console.log(JSON.stringify(report, null, 1));

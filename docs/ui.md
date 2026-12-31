@@ -201,6 +201,7 @@ npm run ui                 # scripted hub on :7979; type work, ask, pick, done o
 npm run shots              # every state, light + dark, 390 and 320 px, axe on each → shots/
 npm run shots -- --forced  # forced colours        npm run shots -- --reduced   # reduced motion
 npm run shots -- --only voice --theme dark --width 390 --out /tmp/s
+npm run shots -- --jobs 6  # six runs at once, each with its own fixture ports (--port + 2 per job): the full set in ~2 min
 ```
 
 `shots` (`test/ui/shots.mjs`) uses `puppeteer-core` with the local Chrome; set `CHROME=/path` if it is not in the usual place. It covers six flows:
@@ -211,7 +212,7 @@ npm run shots -- --only voice --theme dark --width 390 --out /tmp/s
 - **machines:** a second fixture computer offered and added, one list from both, the Computers menu, the box going offline and coming back then a second offer added from its notification without a sheet (`box`, `box again`, `box off`, `box on` on the fixture's stdin), and a herdr New session started on the box (its folders only; the fixture logs `spawn <computer> <folder>`);
 - **scan:** Add a computer, then the scan sheet reading a fake camera that shows a code that isn't pi's (once through `BarcodeDetector`, once through jsQR), camera access off, no camera, and starting.
 
-It exits 1 on any axe violation (WCAG 2.2 AA), page error or failed step, and writes `report.json` with the checks it measured.
+It exits 1 on any axe violation (WCAG 2.2 AA), page error or failed step, and writes `report.json` with the checks it measured. After a tap and before a screenshot it waits until the page's requests are back and what moves has arrived (`settle()`, at most 350–400 ms of motion, so a long fade is still caught on its way), not a fixed pause.
 
 **Look at the images.** axe catches contrast and names, not taste. With `window.PiVoiceDebug = []`, `PiVoice.preview(state, { heard, said })` puts voice mode in any state.
 
