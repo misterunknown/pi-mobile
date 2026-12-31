@@ -35,7 +35,7 @@ Weights are 500/550/600/650/700. Titles get `letter-spacing: -.01em`. Numbers th
 
 - A 4 px grid. The usual steps are 4, 6, 8, 10, 12, 14, 16, 20 and 24.
 - Gutters: 16 px on the transcript and in sheets, 12 px for cards and bars under the header. Reading width is capped at `--measure` (720 px). Sheets are capped at 640 px and voice mode at 560 px.
-- Touch targets are at least 44 px:
+- Touch targets are at least 44 px tall, and 44 px wide except the header's icons:
 
   | Element | Height |
   |---|---|
@@ -44,6 +44,8 @@ Weights are 500/550/600/650/700. Titles get `letter-spacing: -.01em`. Numbers th
   | Answer buttons | 48 |
   | Full-width buttons | 50 |
   | Voice-mode buttons | 68–72 |
+
+  The header's icon buttons (`header#top .icon-btn`: plus, menu) are 36 px wide and sit edge to edge, so the row reads as one group instead of loose buttons with 26 px of air between the icons; the session button and the model pill keep 4 px to them.
 
   Never shrink a target to fit a narrow screen; drop a label instead. For example, `.stop-btn` loses its text at 360 px. Below 300 px (the iOS app narrows the viewport to ~244 px at the largest text sizes) the header drops the model chip and the New session plus (the menu shows a **Model** row instead and keeps **New session**), so the session name keeps the room; nothing may scroll sideways (`shots` fails on it). Check narrow work with `npm run shots -- --width 244,275,320`.
 - Every fixed edge adds `--safe-t` / `--safe-b`, except the composer while the on-screen keyboard is up (`html.kb`, set by `keyboard()` in `app.js` from the iPhone app's `keyboard` call or `visualViewport`): iOS keeps `safe-area-inset-bottom` at 34 px with the keyboard open, so the app shrinks to the visible height (`--kb`) and the composer sits 8 px above the keyboard, also when the field was focused from code (after a dictation), when WebKit wouldn't scroll it into view. The empty-session greeting steps aside meanwhile. Nothing relies on the keyboard's Done (the iPhone app hides that bar): a swipe down on the transcript puts the keyboard away, as do sending and the web blurring the field. `shots` checks all of it with an emulated 34 px inset and a simulated keyboard.

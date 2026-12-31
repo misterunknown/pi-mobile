@@ -179,8 +179,8 @@ html.kb #app { height: calc(100dvh - var(--kb, 0px)); }
 html.kb .empty { display: none; }
 
 /* ── header ───────────────────────────────────────────────────────────────────── */
-header#top { display: flex; align-items: center; gap: 4px; padding: calc(6px + var(--safe-t)) 8px 6px 6px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); border-bottom: 1px solid var(--border); position: relative; z-index: 4; }
-.session-btn { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 48px; text-align: left; padding: 4px 8px; border-radius: var(--r-m); }
+header#top { display: flex; align-items: center; gap: 0; padding: calc(6px + var(--safe-t)) 8px 6px 6px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px); border-bottom: 1px solid var(--border); position: relative; z-index: 4; }
+.session-btn { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 48px; text-align: left; padding: 4px 8px; border-radius: var(--r-m); margin-right: 4px; }
 .session-btn:active { background: var(--panel-2); }
 .session-text { display: flex; flex-direction: column; min-width: 0; gap: 1px; }
 .session-line { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -203,19 +203,23 @@ header#top.bare .chev, header#top.bare .dot { display: none; }
 .dot.gone { background: var(--border-strong); }
 @keyframes ring { 0% { transform: scale(.6); opacity: .7; } 100% { transform: scale(1.5); opacity: 0; } }
 
-.model-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; max-width: 30vw; padding: 0 12px; border-radius: 999px; background: var(--panel-2); font-size: 13px; font-weight: 550; color: var(--text-2); }
+.model-btn { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 34px; max-width: 30vw; margin-right: 4px; padding: 0 12px; border-radius: 999px; background: var(--panel-2); font-size: 13px; font-weight: 550; color: var(--text-2); }
 .model-btn .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .model-btn .lvl { color: var(--muted); font-weight: 500; }
 .icon-btn { width: 44px; height: 44px; border-radius: var(--r-m); display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--text-2); }
 .icon-btn:active { background: var(--panel-2); }
 .icon-btn.small { width: 36px; height: 36px; }
+/* The header's icons sit edge to edge in 36 px wide, 44 px tall targets: a 22 px icon in a 44 px square left
+   26 px of air between plus and menu, which read as three loose buttons. The 4 px after the session button
+   and the model pill keep them off the icons. */
+header#top .icon-btn { width: 36px; }
 @media (max-width: 360px) { .model-btn { max-width: 26vw; padding: 0 10px; } }
 /* Very narrow (the iOS app's largest text sizes narrow the viewport to ~244 px): the session name
    keeps the room; the model moves into the menu ("Model" row, shown only at this width), and New
    session stays in the menu only. */
 @media (max-width: 300px) {
-	header#top { gap: 0; padding-right: 2px; padding-left: 2px; }
-	.session-btn { gap: 8px; padding: 4px 6px; }
+	header#top { padding-right: 2px; padding-left: 2px; }
+	.session-btn { gap: 8px; padding: 4px 6px; margin-right: 0; }
 	#modelBtn, #newBtn { display: none; }
 }
 
