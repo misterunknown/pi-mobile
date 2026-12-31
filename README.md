@@ -54,6 +54,7 @@ On the phone:
 - Tool calls are single rows (Read, Ran, Edited…); tap one for its output. Failures open with their error; edits show a diff.
 - Only the session on screen streams its output, so ten busy sessions cost little battery or data.
 - What you send from the phone is echoed in the terminal as `From <device>: …`.
+- **⋯ → Reload pi** reloads the session as `/reload` does in its terminal (extensions, skills, prompts, themes, context files; `/reload` typed on the phone works too); while pi works, once its run ends. **Reload every session** does that for every pi on the computer, then restarts its hub, so an updated pi-mobile is live everywhere, and the app loads its new page by itself. A `/reload`, `/new` or `/resume` keeps the session on the phone instead of dropping it for a moment.
 
 ### HTTPS and lock-screen notifications
 

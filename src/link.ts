@@ -60,12 +60,22 @@ export interface LinkOptions {
 	onRequest: (m: string, p: any) => unknown;
 	onMessage?: (msg: any) => void;
 	onState?: (s: LinkState) => void;
+	/**
+	 * True while this pi waits to reload (the phone asked while it was working): it then leaves hosting a
+	 * restarted hub to the others for a few seconds, since the hub it would host runs the code it is about
+	 * to replace.
+	 */
+	holdHosting?: () => boolean;
 }
+
+/** How often a pi waiting to reload lets the hub's port stay free (about 6 s with the backoff). */
+const HOLD_TRIES = 5;
 
 export class HubLink {
 	private ch?: Channel;
 	private stopped = false;
 	private attempt = 0;
+	private held = 0;
 	private retry?: NodeJS.Timeout;
 	state: LinkState = { kind: "connecting" };
 	private readonly opts: LinkOptions;
@@ -83,10 +93,12 @@ export class HubLink {
 		void this.connect();
 	}
 
-	stop(): void {
+	/** `bye`: a last message for the hub (the bridge says why it goes, e.g. a /reload it comes back from). */
+	stop(bye?: unknown): void {
 		this.stopped = true;
 		clearTimeout(this.retry);
-		this.ch?.close();
+		if (bye !== undefined && this.ch?.isOpen) this.ch.end(bye);
+		else this.ch?.close();
 		this.ch = undefined;
 	}
 
@@ -123,6 +135,7 @@ export class HubLink {
 		} catch (e: any) {
 			if (this.stopped) return;
 			if (e?.code === "ECONNREFUSED" || e?.code === "ECONNRESET") {
+				if (this.opts.holdHosting?.() && this.held++ < HOLD_TRIES) return this.schedule();
 				try {
 					if (await hostHub(config, secret)) {
 						this.attempt = 0;
@@ -144,6 +157,7 @@ export class HubLink {
 		ch.onMessage = (msg) => {
 			if (msg.t === "welcome") {
 				this.attempt = 0;
+				this.held = 0;
 				this.setState({ kind: "linked", hubPid: msg.pid, endpoints: msg.endpoints, clients: msg.clients });
 			} else if (msg.t === "rejected") {
 				this.setState({ kind: "error", message: msg.reason });

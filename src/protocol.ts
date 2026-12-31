@@ -29,6 +29,11 @@ export interface AgentInfo {
 	spawn?: string;
 	/** When the current run started (ms epoch), for "Working · 0:42". */
 	since?: number;
+	/**
+	 * The phone can reload this pi (as /reload does): "ready"; "pending" once asked while pi works, until
+	 * the run ends and it reloads. Absent on a pi-mobile that can't.
+	 */
+	reload?: "ready" | "pending";
 }
 
 export type Block =

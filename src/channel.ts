@@ -99,6 +99,13 @@ export class Channel {
 		this.shutdown();
 	}
 
+	/** Closes after a last message: the socket ends gracefully, so the message arrives before the close. */
+	end(last: unknown): void {
+		if (this.closed) return;
+		this.socket.end(`${JSON.stringify(last)}\n`);
+		this.shutdown();
+	}
+
 	private shutdown(): void {
 		if (this.closed) return;
 		this.closed = true;

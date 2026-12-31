@@ -21,6 +21,7 @@ function host() {
 	const statuses: (string | undefined)[] = [];
 	const notes: string[] = [];
 	const localDialogs: { title: string; resolve: (v: any) => void; aborted: boolean }[] = [];
+	const commands = new Map<string, { handler: (args: string, ctx: any) => Promise<void> }>();
 	let idle = true;
 	let thinking = "medium";
 	const branch: any[] = [
@@ -75,7 +76,7 @@ function host() {
 		on: (name: string, fn: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), fn]),
 		registerFlag: () => {},
 		getFlag: (n: string) => n === "remote",
-		registerCommand: () => {},
+		registerCommand: (name: string, c: any) => commands.set(name, c),
 		registerShortcut: () => {},
 		getSessionName: () => undefined,
 		getThinkingLevel: () => thinking,
@@ -92,7 +93,7 @@ function host() {
 		for (const fn of handlers.get(name) ?? []) results.push(await fn({ type: name, ...event }, ctx));
 		return results;
 	};
-	return { fire, ctx, sent, statuses, notes, localDialogs, thinking: () => thinking, setIdle: (v: boolean) => (idle = v) };
+	return { fire, ctx, sent, statuses, notes, localDialogs, commands, thinking: () => thinking, setIdle: (v: boolean) => (idle = v) };
 }
 
 let h: ReturnType<typeof host>;
@@ -196,7 +197,7 @@ test("model, thinking and command lists", async () => {
 	const cmds = await call("commands");
 	assert.deepEqual(
 		cmds.map((c: any) => c.name),
-		["review", "compact"],
+		["review", "compact", "reload"],
 	);
 });
 
@@ -344,4 +345,49 @@ test("terminal notifications are mirrored to the phone", async () => {
 	h.ctx.ui.notify("Build finished", "warning");
 	const n = await phone.waitFor((e) => e.type === "notice");
 	assert.deepEqual([n.text, n.level], ["Build finished", "warning"]);
+});
+
+test("reload from the phone: pi's /reload flow, after the run while pi works, and /reload typed on the phone", async () => {
+	const reloadSent = () => h.sent.filter((x) => x.content === "/remote reload").length;
+	// What pi does on /reload: the old runtime ends, a new one starts in the same process.
+	const piReloads = async () => {
+		await h.fire("session_shutdown", { reason: "reload" });
+		await h.fire("session_start", { reason: "reload" });
+		await phone.waitFor((e) => e.type === "reset" && e.agent === agent);
+	};
+	phone.events = [];
+	assert.equal((await call("snapshot")).info.reload, "ready");
+
+	// Idle: right away, through pi's command (`ctx.reload()` exists only there).
+	assert.deepEqual(await call("reload"), { ok: true, deferred: false });
+	assert.match(h.notes.at(-1)!, /From test phone: reloading this session/);
+	await until(() => reloadSent() === 1);
+	assert.deepEqual(h.sent.at(-1), { content: "/remote reload", options: { expandPromptTemplates: true } });
+	let reloads = 0;
+	await h.commands.get("remote")!.handler("reload", { ...h.ctx, reload: async () => void reloads++ });
+	assert.equal(reloads, 1, "/remote reload runs pi's reload");
+	assert.deepEqual(await call("reload"), { ok: true, deferred: false }, "asked again on its way: nothing new");
+	await piReloads();
+	assert.equal(phone.events.some((e) => e.type === "gone"), false, "the phone keeps the session");
+	assert.equal(reloadSent(), 1);
+
+	// Working: once the run has settled.
+	h.setIdle(false);
+	await h.fire("agent_start");
+	assert.deepEqual(await call("reload"), { ok: true, deferred: true });
+	assert.equal((await call("snapshot")).info.reload, "pending");
+	await new Promise((r) => setTimeout(r, 100));
+	assert.equal(reloadSent(), 1, "not while pi works");
+	h.setIdle(true);
+	await h.fire("agent_settled", { aborted: false });
+	assert.equal(reloadSent(), 2);
+	phone.events = [];
+	await piReloads();
+
+	// pi's own /reload isn't a command an extension can run: typed on the phone, it is the phone's reload.
+	assert.deepEqual(await call("send", { text: "/reload" }), { ok: true, delivered: "command" });
+	await until(() => reloadSent() === 3);
+	phone.events = [];
+	await piReloads();
+	assert.equal((await call("snapshot")).info.reload, "ready");
 });

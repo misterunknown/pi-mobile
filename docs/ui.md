@@ -178,6 +178,7 @@ The helpers are in `web/app.js`. `voice.js` gets them through `window.PiMobile`.
 - **Several computers** never change the single-computer UI: no chips, sections or wording appear until a second computer is added. Requests go to the session's own computer (`fleet.call`); speech goes to whichever computer can do it (`speechCall`).
 - **Sheets that open by themselves** (an offer from another computer) pass `unprompted: true` to `openSheet`, so focus lands on the title instead of a pre-selected button.
 - **Haptics** happen only inside a user gesture: `navigator.vibrate` where it exists, otherwise the iOS switch trick (design-principles.md §7).
+- **Reloading pi from the phone.** The menu's Session section has **Reload pi** (the session on screen, as `/reload` does; `/reload` typed in the composer does the same) when its pi can (`info.reload`), and **Reload every session** for that session's computer when its hub can (`features` has `reload`). A pi that works reloads once its run ends: the row says "When pi finishes this run" (`info.reload: "pending"`) and the toast says who follows later. A session between runtimes (/reload, /new, /resume, /fork, from the phone or the terminal) keeps its place: the hub lists it for up to 20 s instead of sending `gone`, then sends `reset` and the open transcript loads again ("api reloaded" when this phone asked). After **Reload every session** the hub restarts once the idle sessions and its own pi are back; the page compares its `<meta name="pi-build">` with the build its computer serves (`hub` call) and reloads itself, keeping typed text, unless that would lose work (an image, dictation, a draft, voice mode): then it says so and loads the new page when the app is opened again. Once per build, so a page that still comes up old never loops.
 
 ## 6. Mistakes already made once (don't repeat)
 
@@ -204,7 +205,7 @@ npm run shots -- --only voice --theme dark --width 390 --out /tmp/s
 ```
 
 `shots` (`test/ui/shots.mjs`) uses `puppeteer-core` with the local Chrome; set `CHROME=/path` if it is not in the usual place. It covers six flows:
-- **app:** pairing, sessions, transcript, open tools, working, confirm and select questions, menu, models, new session, slash commands, and focus rings, including inside a sheet;
+- **app:** pairing, sessions, transcript, open tools, working, confirm and select questions, menu, Reload pi and Reload every session (the fixture logs `reload <session>`), models, new session, slash commands, and focus rings, including inside a sheet;
 - **voice:** dictation, every voice-mode state, mute, the settings sheet, push to talk with a real held press;
 - **draft:** a long dictation forming into a draft with the real drafting engine and a scripted recogniser and models (`window.PiDraftDebug` shortens the chunks; the microphone is a buzz made in the page): forming, a change glowing, the 9-minute warning, the check, dictating a change, the change (struck through), the same without motion (margin marks), editing as text, sent, kept as text, and lost by the computer while forming (`lose` on the fixture's stdin): the sheet says so, then ✓ makes the whole recording a dictation;
 - **picker:** the voice picker from the menu and from voice mode;

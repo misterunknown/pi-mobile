@@ -11,6 +11,7 @@
 //   /remote settings   exposure, HTTPS address, port (the hub restarts by itself)
 //   /remote add <host> add a machine you can ssh to; your phone approves it (also `pi-mobile add`)
 //   /remote remove <m> remove a machine from your phone's list
+//   /remote reload     reload this session as /reload does (what the phone's Reload runs; not listed)
 
 import { readFileSync, unwatchFile, watchFile } from "node:fs";
 import { homedir } from "node:os";
@@ -139,8 +140,9 @@ export default function piMobile(pi: ExtensionAPI): void {
 		return b;
 	};
 
-	const stop = () => {
-		bridge?.stop();
+	/** `reason`: pi's session_shutdown reason, when this pi's runtime ends (the hub hears whether it comes back). */
+	const stop = (reason?: string) => {
+		bridge?.stop(reason);
 		bridge = undefined;
 		footer(undefined);
 	};
@@ -171,7 +173,7 @@ export default function piMobile(pi: ExtensionAPI): void {
 		}
 	});
 	pi.on("session_shutdown", async (e) => {
-		stop();
+		stop(e.reason);
 		// Drafts dictated from the phone: their timers and in-flight updates end with the session.
 		voice.drafts.dispose();
 		offInput?.();
@@ -230,6 +232,10 @@ export default function piMobile(pi: ExtensionAPI): void {
 					return devices(c);
 				case "settings":
 					return settings(c);
+				case "reload":
+					// The phone's Reload (bridge.ts RELOAD_COMMAND); ctx.reload() exists only in commands.
+					await c.reload();
+					return;
 				default:
 					return c.ui.notify("Usage: /remote [pair | off | devices | settings | add <ssh-host> | remove <machine>]", "info");
 			}

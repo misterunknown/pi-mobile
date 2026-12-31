@@ -7,7 +7,14 @@ import { randomId } from "./crypto.ts";
 import { actionKey, Once } from "./once.ts";
 
 /** Phone requests that change the session: run at most once per idempotency key. */
-const ACTIONS = new Set(["send", "answer", "abort", "setModel", "setThinking", "compact", "spawn"]);
+const ACTIONS = new Set(["send", "answer", "abort", "setModel", "setThinking", "compact", "spawn", "reload"]);
+/**
+ * pi's reload exists only for commands (`ctx.reload()`): the phone's reload runs this one, as pi's docs do
+ * from outside a command (`sendUserMessage` with `expandPromptTemplates`).
+ */
+export const RELOAD_COMMAND = "/remote reload";
+/** A reload that hasn't replaced this bridge by then didn't happen (pi refused: compacting, say). */
+const RELOAD_CHECK_MS = 15_000;
 import { HubLink, type LinkState } from "./link.ts";
 import {
 	type AgentEvent,
@@ -86,6 +93,12 @@ export class Bridge {
 	private runStartedAt = 0;
 	private infoTimer?: NodeJS.Timeout;
 	private keyCounter = 0;
+	/** Asked to reload while pi works: it reloads once the run has settled. */
+	private reloadPending = false;
+	/** A reload is on its way (pi replaces this bridge when it happens). */
+	private reloading = false;
+	private reloadTimer?: NodeJS.Timeout;
+	private stopped = false;
 	private readonly pi: ExtensionAPI;
 	voice?: VoiceHost;
 	onState: (s: LinkState) => void = () => {};
@@ -99,7 +112,12 @@ export class Bridge {
 			secret,
 			info: () => this.info(),
 			onRequest: (m, p) => this.handle(m, p),
-			onMessage: (msg) => this.onMessage(msg),
+			onMessage: (msg) => {
+				// A phone's "Reload every session": the hub asks every pi on the machine.
+				if (msg?.t === "reload") this.reload(typeof msg.from === "string" ? msg.from : "remote");
+				this.onMessage(msg);
+			},
+			holdHosting: () => this.reloadPending,
 			onState: (s) => {
 				if (s.kind === "linked" && this.presencePending) {
 					this.presencePending = false;
@@ -128,13 +146,19 @@ export class Bridge {
 		this.link.start();
 	}
 
-	stop(): void {
+	/**
+	 * `reason`: pi's session_shutdown reason. The hub hears it, so a pi that comes back (/reload, /new,
+	 * /resume, /fork) keeps its place on the phone instead of vanishing for a moment.
+	 */
+	stop(reason?: string): void {
 		const g = globalThis as G;
 		if (g[BRIDGE_KEY] === this) g[BRIDGE_KEY] = undefined;
+		this.stopped = true;
 		clearTimeout(this.streamTimer);
 		clearTimeout(this.infoTimer);
+		clearTimeout(this.reloadTimer);
 		for (const t of this.tools.values()) clearTimeout(t.timer);
-		this.link.stop();
+		this.link.stop(reason ? { t: "bye", reason } : undefined);
 	}
 
 	setContext(ctx: ExtensionContext): void {
@@ -207,6 +231,7 @@ export class Bridge {
 			herdr: inHerdr() || undefined,
 			spawn: process.env.PI_MOBILE_SPAWN || undefined,
 			since: this.status === "working" && this.runStartedAt ? this.runStartedAt : undefined,
+			reload: this.reloadPending ? "pending" : "ready",
 		};
 	}
 
@@ -245,6 +270,44 @@ export class Bridge {
 			this.attention("finished", last || "pi is idle.", false);
 		}
 		this.runStartedAt = 0;
+		if (this.reloadPending) this.runReload();
+	}
+
+	// ── reload ─────────────────────────────────────────────────────────────────────
+
+	/**
+	 * Reloads this pi as /reload does (extensions, skills, prompts, themes, context files). pi reloads only
+	 * between runs, so while it works the reload waits for the run to settle (`deferred`).
+	 */
+	reload(from: string): { ok: true; deferred: boolean } {
+		if (this.reloadPending) return { ok: true, deferred: true };
+		if (this.reloading) return { ok: true, deferred: false };
+		originalNotify(this.ctx)?.(`From ${from}: reloading this session`, "info");
+		if (!this.ctx.isIdle()) {
+			this.reloadPending = true;
+			this.pushInfo();
+			return { ok: true, deferred: true };
+		}
+		// After the reply has gone out: the reload closes this bridge's link.
+		this.reloading = true;
+		this.reloadTimer = setTimeout(() => this.runReload(), 50);
+		return { ok: true, deferred: false };
+	}
+
+	private runReload(): void {
+		clearTimeout(this.reloadTimer);
+		if (this.stopped) return;
+		this.reloadPending = false;
+		this.reloading = true;
+		this.pi.sendUserMessage(RELOAD_COMMAND, { expandPromptTemplates: true });
+		// A reload replaces this bridge; one still here later was refused by pi.
+		this.reloadTimer = setTimeout(() => {
+			this.reloading = false;
+			if (this.stopped) return;
+			this.emit({ type: "notice", level: "warning", text: "pi didn't reload. Try again when it is idle." });
+			this.pushInfo();
+		}, RELOAD_CHECK_MS);
+		this.reloadTimer.unref?.();
 	}
 
 	private lastAssistantText(): string {
@@ -423,13 +486,18 @@ export class Bridge {
 			case "compact":
 				this.ctx.compact(p.instructions ? { customInstructions: String(p.instructions) } : undefined);
 				return { ok: true };
+			case "reload":
+				return this.reload(device?.name ?? "remote");
 			case "spawn":
 				return spawnPi({ cwd: String(p.cwd ?? ""), prompt: typeof p.prompt === "string" ? p.prompt : undefined, spawnId: String(p.spawnId ?? "") });
 			case "commands":
 				return this.pi
 					.getCommands()
 					.map((c: any) => ({ name: c.name, description: c.description ?? "", source: c.source ?? "" }))
-					.concat([{ name: "compact", description: "Compact the conversation context", source: "remote" }]);
+					.concat([
+						{ name: "compact", description: "Compact the conversation context", source: "remote" },
+						{ name: "reload", description: "Reload extensions, skills, prompts, themes and context files", source: "remote" },
+					]);
 			case "voiceStatus":
 				return this.voiceStatus();
 			case "transcribe":
@@ -536,6 +604,11 @@ export class Bridge {
 		const compact = /^\/compact(?:\s+([\s\S]*))?$/.exec(text.trim());
 		if (compact && !images.length) {
 			this.ctx.compact(compact[1] ? { customInstructions: compact[1] } : undefined);
+			return { ok: true, delivered: "command" };
+		}
+		// pi's own /reload is the terminal's, not a command an extension can call: the phone's reload does it.
+		if (text.trim() === "/reload" && !images.length) {
+			this.reload(from);
 			return { ok: true, delivered: "command" };
 		}
 		const content = images.length ? [{ type: "text" as const, text }, ...images] : text;

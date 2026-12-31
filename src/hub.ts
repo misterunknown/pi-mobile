@@ -10,7 +10,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createRequire } from "node:module";
 import { extname, join, normalize } from "node:path";
 import type { Duplex } from "node:stream";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { Channel } from "./channel.ts";
 import { b64u, open, randomId, randomKey, ReplayGuard, seal, unb64u } from "./crypto.ts";
@@ -45,7 +45,18 @@ export function snapshotWeb(dir = WEB_DIR, extra: Record<string, string> = { "/n
 	};
 	walk(dir, "/");
 	for (const [path, file] of Object.entries(extra)) files.set(path, readFileSync(file));
+	// The build, a hash of every file, goes into the page (`<meta name="pi-build">`): a phone whose page
+	// differs from what its computer serves now (after an update and a hub restart) loads the new one.
+	const hash = createHash("sha256");
+	for (const path of [...files.keys()].sort()) hash.update(path).update("\0").update(files.get(path)!).update("\0");
+	const page = files.get("/index.html");
+	if (page) files.set("/index.html", Buffer.from(page.toString("utf8").replace('<meta name="pi-build" content="">', `<meta name="pi-build" content="${hash.digest("hex").slice(0, 16)}">`)));
 	return files;
+}
+
+/** The build a snapshot's page carries (`snapshotWeb`), if any. */
+export function webBuild(web: WebSnapshot | undefined): string | undefined {
+	return /<meta name="pi-build" content="([0-9a-f]+)">/.exec(web?.get("/index.html")?.toString("utf8") ?? "")?.[1];
 }
 
 /** Taken when this module loads: the app that matches the hub code in this process. */
@@ -57,6 +68,11 @@ try {
 const RING = 20_000;
 /** No lock-screen pushes while someone typed into a pi terminal on this machine this recently. */
 const PRESENCE_MS = 2 * 60_000;
+/** pi replaces a session's runtime on /reload, /new, /resume and /fork: its link comes back within this. */
+const RETURN_MS = 20_000;
+const COMES_BACK = new Set(["reload", "new", "resume", "fork"]);
+/** "Reload every session": how long the hub waits for idle sessions to come back before it restarts anyway. */
+const RELOAD_ALL_MS = 30_000;
 /** Events every phone gets about every session; the rest only for the session it is looking at. */
 const GLOBAL_EVENTS = new Set(["info", "gone", "prompt", "prompt_end"]);
 /**
@@ -77,6 +93,26 @@ const MIME: Record<string, string> = {
 interface AgentConn {
 	ch: Channel;
 	info: AgentInfo;
+	/** The bridge said it comes back (its `bye`): its close waits RETURN_MS before the phones hear "gone". */
+	returns?: boolean;
+}
+
+/** A session between runtimes (/reload, /new…): still listed with its last info until it links again. */
+interface Returning {
+	info: AgentInfo;
+	timer: NodeJS.Timeout;
+}
+
+/**
+ * A phone's "Reload every session": the hub restarts once the sessions it waits for are back with
+ * their new code, its own process's first (the restarted hub runs the code of the pi that hosts it).
+ */
+interface ReloadAll {
+	/** Sessions still to come back: the idle ones, and this process's even while it works. */
+	waiting: Set<string>;
+	/** This process's session, if it shares: the hub waits for it without a time limit. */
+	host?: string;
+	timer: NodeJS.Timeout;
 }
 
 interface StreamClient {
@@ -119,6 +155,10 @@ export interface HubOptions {
 	/** Called once the hub has been without linked agents for `idleMs`. */
 	onIdle?: () => void;
 	idleMs?: number;
+	/** How long a session between runtimes (/reload, /new…) stays listed (default RETURN_MS). */
+	returnMs?: number;
+	/** How long "Reload every session" waits for idle sessions (default RELOAD_ALL_MS). */
+	reloadAllMs?: number;
 	/** Finds or sets up an HTTPS address in front of the hub (Tailscale Serve); off when absent. */
 	serve?: (port: number) => Promise<ServeResult>;
 }
@@ -133,6 +173,8 @@ export class Hub {
 	private server: Server;
 	private readonly handler: (req: IncomingMessage, res: ServerResponse) => void;
 	private agents = new Map<string, AgentConn>();
+	private returning = new Map<string, Returning>();
+	private reloadAll?: ReloadAll;
 	private clients = new Set<StreamClient>();
 	private ring: HubEvent[] = [];
 	private seq = 0;
@@ -258,6 +300,10 @@ export class Hub {
 		clearInterval(this.heartbeat);
 		clearInterval(this.offerTimer);
 		clearTimeout(this.idleTimer);
+		for (const r of this.returning.values()) clearTimeout(r.timer);
+		this.returning.clear();
+		if (this.reloadAll) clearTimeout(this.reloadAll.timer);
+		this.reloadAll = undefined;
 		this.apns?.close();
 		for (const c of this.clients) c.res.end();
 		this.clients.clear();
@@ -294,10 +340,21 @@ export class Hub {
 				agentId = msg.info.agent as string;
 				const prev = this.agents.get(agentId);
 				if (prev && prev.ch !== ch) prev.ch.close();
+				const back = this.returning.get(agentId);
+				if (back) clearTimeout(back.timer);
+				this.returning.delete(agentId);
 				this.agents.set(agentId, { ch, info: msg.info });
 				clearTimeout(this.idleTimer);
 				ch.send({ t: "welcome", hubId: this.id, pid: process.pid, endpoints: this.endpoints(), clients: this.clientSummary() });
 				this.publish(agentId, { type: "info", info: msg.info });
+				// Back with a new runtime (and after /new or /resume another conversation): phones reload it.
+				if (back) {
+					this.publish(agentId, { type: "reset" });
+					this.reloaded(agentId);
+				}
+			} else if (msg.t === "bye" && agentId) {
+				const conn = this.agents.get(agentId);
+				if (conn?.ch === ch) conn.returns = COMES_BACK.has(String(msg.reason));
 			} else if (msg.t === "presence") {
 				this.lastPresence = Date.now();
 			} else if (msg.t === "attention" && agentId) {
@@ -311,18 +368,79 @@ export class Hub {
 		};
 		ch.onRequest = (m, p) => this.agentRequest(m, p);
 		ch.onClose = () => {
-			if (!agentId || this.agents.get(agentId)?.ch !== ch) return;
+			const conn = agentId ? this.agents.get(agentId) : undefined;
+			if (!agentId || conn?.ch !== ch) return;
 			this.agents.delete(agentId);
-			this.publish(agentId, { type: "gone" });
-			this.armIdle();
+			if (conn.returns && !this.closed) {
+				const id = agentId;
+				const timer = setTimeout(() => {
+					this.returning.delete(id);
+					this.departed(id);
+				}, this.opts.returnMs ?? RETURN_MS);
+				timer.unref();
+				this.returning.set(id, { info: conn.info, timer });
+				return;
+			}
+			this.departed(agentId);
 		};
+	}
+
+	/** A session left for good (quit, stopped sharing, or didn't come back in time). */
+	private departed(agent: string): void {
+		this.publish(agent, { type: "gone" });
+		if (this.reloadAll?.waiting.delete(agent)) this.reloadAllProgress();
+		this.armIdle();
+	}
+
+	/** Every session, those between runtimes included, as phones and /remote list them. */
+	private agentInfos(): AgentInfo[] {
+		return [...[...this.agents.values()].map((a) => a.info), ...[...this.returning.values()].map((r) => r.info)];
+	}
+
+	// ── reload every session ───────────────────────────────────────────────────────
+
+	/**
+	 * Every pi on this machine reloads (one that works, once its run ends), then the hub restarts with
+	 * the new code, and a phone whose page is older loads the new one (`<meta name="pi-build">`).
+	 */
+	private startReloadAll(from: string): { ok: true; sessions: number; later: string[] } {
+		const infos = [...this.agents.values()].map((a) => a.info);
+		const host = infos.find((a) => a.pid === process.pid)?.agent;
+		const later = infos.filter((a) => a.status !== "idle").map((a) => a.name);
+		if (!this.reloadAll) {
+			const waiting = new Set(infos.filter((a) => a.status === "idle" || a.agent === host).map((a) => a.agent));
+			const timer = setTimeout(() => {
+				const r = this.reloadAll;
+				if (!r) return;
+				// Idle sessions that haven't come back by now (an older pi-mobile, say) aren't waited for.
+				for (const a of [...r.waiting]) if (a !== r.host) r.waiting.delete(a);
+				this.reloadAllProgress();
+			}, this.opts.reloadAllMs ?? RELOAD_ALL_MS);
+			timer.unref();
+			this.reloadAll = { waiting, host, timer };
+			this.broadcastToAgents({ t: "reload", from });
+			this.reloadAllProgress();
+		}
+		return { ok: true, sessions: infos.length, later };
+	}
+
+	private reloaded(agent: string): void {
+		if (this.reloadAll?.waiting.delete(agent)) this.reloadAllProgress();
+	}
+
+	private reloadAllProgress(): void {
+		const r = this.reloadAll;
+		if (!r || r.waiting.size) return;
+		clearTimeout(r.timer);
+		this.reloadAll = undefined;
+		setTimeout(() => this.opts.onRestart?.(), 50);
 	}
 
 	private armIdle(): void {
 		clearTimeout(this.idleTimer);
-		if (this.agents.size || !this.opts.onIdle) return;
+		if (this.agents.size || this.returning.size || !this.opts.onIdle) return;
 		this.idleTimer = setTimeout(() => {
-			if (!this.agents.size && !this.closed) this.opts.onIdle?.();
+			if (!this.agents.size && !this.returning.size && !this.closed) this.opts.onIdle?.();
 		}, this.opts.idleMs ?? 15_000);
 		this.idleTimer.unref();
 	}
@@ -337,7 +455,7 @@ export class Hub {
 					pid: process.pid,
 					endpoints: this.endpoints(),
 					serveEnable: this.serveEnable,
-					agents: [...this.agents.values()].map((a) => a.info),
+					agents: this.agentInfos(),
 					clients: this.clientSummary(),
 					devices: this.devices.list().map(publicDevice),
 				}));
@@ -587,9 +705,11 @@ export class Hub {
 					machine: this.machine,
 					protocol: PROTOCOL,
 					// What this hub can do, so a native app can refuse an incompatible hub with a clear message.
-					features: ["voice", "voiceSession", "speak", "voices", "learn", "machines"],
+					features: ["voice", "voiceSession", "speak", "voices", "learn", "machines", "reload"],
+					// The page this hub serves (`<meta name="pi-build">`).
+					build: webBuild(this.opts.web ?? moduleSnapshot),
 					seq: this.seq,
-					agents: [...this.agents.values()].map((a) => a.info),
+					agents: this.agentInfos(),
 					device: publicDevice(device),
 					pushKey: this.push.vapid.publicKey,
 					pushOn: this.push.entries().some(([id]) => id === device.id),
@@ -648,8 +768,11 @@ export class Hub {
 			case "pair":
 				await this.syncServe();
 				return { ...this.createPairing(), serveEnable: this.serveEnable };
+			case "reloadAll":
+				return this.startReloadAll(device.name);
 			case "agent": {
 				const conn = this.agents.get(String(p.agent));
+				if (!conn && this.returning.has(String(p.agent))) throw new Error("that pi session is reloading; try again in a moment");
 				if (!conn) throw new Error("that pi session is no longer connected");
 				const method = String(p.m);
 				// `k`: the phone's idempotency key for an action; the session runs each key once (issue #1).

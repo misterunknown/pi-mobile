@@ -72,6 +72,28 @@
 		pushKeys: new Map(), // machine -> the push key it signs with
 		notifyOn: new Map(), // machine -> it holds this browser's push subscription (hub `pushOn`)
 		notifyWhy: new Map(), // machine -> why sharing the subscription with it failed
+		hubs: new Map(), // machine -> { hubId, features } from its latest `hub` call
+		reloadingAll: new Map(), // machine -> the hub id before this phone asked it to reload every session
+		staleBuild: "", // the newer page the serving computer has, while reloading would lose work
+	};
+	/** This page's build (`<meta name="pi-build">`, set by the hub that served it). */
+	const BUILD = document.querySelector('meta[name="pi-build"]')?.content || "";
+	const RELOADED_KEY = "pi-mobile-reloaded-for";
+	const STASH_KEY = "pi-mobile-compose";
+	const session = {
+		get: (k) => {
+			try {
+				return sessionStorage.getItem(k);
+			} catch {
+				return null;
+			}
+		},
+		set: (k, v) => {
+			try {
+				if (v === null) sessionStorage.removeItem(k);
+				else sessionStorage.setItem(k, v);
+			} catch {}
+		},
 	};
 	const Unauthorized = window.PiFleet.Unauthorized;
 	const PROTOCOL = 1; // src/protocol.ts
@@ -203,6 +225,7 @@
 	document.addEventListener("visibilitychange", () => {
 		if (document.visibilityState === "visible") fleet.watch(Date.now(), true);
 		if (document.visibilityState === "visible") refreshNativePush();
+		if (document.visibilityState === "visible" && S.staleBuild) newerPage(S.staleBuild);
 	});
 
 	function onMachineEvent(id, ev) {
@@ -256,6 +279,14 @@
 			if (hub.protocol !== undefined && hub.protocol !== PROTOCOL) {
 				toast(`${hub.host} runs a different pi-mobile version; update it to use it here`, "warning");
 				return;
+			}
+			S.hubs.set(id, { hubId: hub.hubId, features: hub.features || [] });
+			// The computer serving this page has a newer one (an update, then its hub restarted): load it.
+			if (fleet.get(id)?.primary && newerPage(hub.build)) return;
+			const asked = S.reloadingAll.get(id);
+			if (asked !== undefined && asked !== hub.hubId) {
+				S.reloadingAll.delete(id);
+				toast(`Reloaded every session on ${hub.host || "your computer"}`);
 			}
 			const mine = new Set(hub.agents.map((a) => a.agent));
 			for (const a of fleet.agentsOf(id)) {
@@ -380,6 +411,8 @@
 	function handleEvent(ev) {
 		const agent = ev.agent;
 		window.PiVoice?.onEvent(ev);
+		// The hub's "reset" when a session links again with its new runtime.
+		if (ev.type === "reset" && reloading.delete(agent)) toast(`${agentName(agent)} reloaded`);
 		if (ev.type === "info") {
 			S.agents.set(agent, ev.info);
 			// A session this phone asked herdr to start has arrived: open it.
@@ -1714,7 +1747,14 @@
 				},
 				"",
 				"refresh",
+				"Fetch the conversation again",
 			);
+			if (info?.reload) add("Reload pi", () => reloadSession(S.current), "", "refresh", info.reload === "pending" ? "When pi finishes this run" : "This session, as /reload does");
+			const mid = S.current ? fleet.machineOf(S.current) : fleet.primary()?.id;
+			if (mid && S.hubs.get(mid)?.features.includes("reload")) {
+				const m = fleet.get(mid);
+				add("Reload every session", () => reloadAll(mid), "", "refresh", `Every pi on ${m?.name || "this computer"}${m?.primary ? ", then this app" : ""}`);
+			}
 			section(body, "Notifications");
 			if (window.PiNative) {
 				// The app's own notifications (APNs, native/ios/BRIDGE.md `push.*`): the permission is asked on this tap.
@@ -1792,6 +1832,62 @@
 			note.append(icon("lock"), "End-to-end encrypted");
 			body.appendChild(note);
 		}, { title: "pi mobile", subtitle: several() ? `Connected to ${fleet.machines.length} computers` : `Connected to ${S.device?.host || "your computer"}` });
+	}
+
+	// ── reload ─────────────────────────────────────────────────────────────────────
+	/** Sessions this phone asked to reload: the hub's "reset" when they are back says "reloaded". */
+	const reloading = new Set();
+
+	/** The session reloads as /reload does in its terminal; while pi works, once the run ends. */
+	async function reloadSession(agent) {
+		closeSheet();
+		const name = agentName(agent);
+		try {
+			const r = await call("reload", {}, agent);
+			reloading.add(agent);
+			toast(r?.deferred ? `${name} reloads when pi finishes` : `Reloading ${name}\u2026`);
+		} catch (e) {
+			toast(e.message, "error");
+		}
+	}
+
+	/**
+	 * Every session on a computer reloads (busy ones once their run ends), then its hub restarts with the
+	 * new code; on the computer that serves this app, the newer page loads too (`newerPage`).
+	 */
+	async function reloadAll(id) {
+		closeSheet();
+		const name = fleet.get(id)?.name || "your computer";
+		try {
+			const r = await fleet.rpc(id, "reloadAll", {});
+			S.reloadingAll.set(id, S.hubs.get(id)?.hubId ?? "");
+			const later = r?.later ?? [];
+			const then = later.length ? ` ${later.length > 1 ? `${later.slice(0, -1).join(", ")} and ${later.at(-1)}` : later[0]} follow${later.length > 1 ? "" : "s"} when pi finishes.` : "";
+			toast(`Reloading every session on ${name}\u2026${then}`);
+		} catch (e) {
+			toast(e.message, "error");
+		}
+	}
+
+	/**
+	 * The computer serving this app serves a newer page (`build` differs from this page's): reload, keeping
+	 * what's typed. Not while it would lose work (an image, dictation, a draft, voice mode): then it waits
+	 * until the app is opened again. Once per build, so a page that still comes up old never loops.
+	 */
+	function newerPage(build) {
+		if (!BUILD || !build || build === BUILD || session.get(RELOADED_KEY) === build) return false;
+		const busy = S.attachments.length || window.PiVoice?.active || !$("dictBar").hidden || !$("draftSheet").hidden;
+		if (busy) {
+			if (S.staleBuild !== build) toast("pi mobile was updated. It reloads when you next open it.");
+			S.staleBuild = build;
+			return false;
+		}
+		S.staleBuild = "";
+		session.set(RELOADED_KEY, build);
+		const text = $("input").value;
+		if (text.trim()) session.set(STASH_KEY, text);
+		location.reload();
+		return true;
 	}
 
 	async function pairSheet() {
@@ -2629,6 +2725,14 @@
 	async function main() {
 		wire();
 		watchKeyboard();
+		// Typed before the page reloaded for a newer one (`newerPage`).
+		const stashed = session.get(STASH_KEY);
+		if (stashed) {
+			session.set(STASH_KEY, null);
+			$("input").value = stashed;
+			autosize();
+			updateSend();
+		}
 		if (window.PiNative) {
 			// A tapped notification: show that session (native/ios/BRIDGE.md `focus`).
 			window.PiNative.focus = (machine, agent) => {

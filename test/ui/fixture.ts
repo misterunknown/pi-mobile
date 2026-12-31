@@ -123,7 +123,7 @@ interface Fake {
 
 const fakes: Fake[] = [
 	{
-		info: { agent: "f-api", pid: 101, sessionId: "s1", name: "api", task: "The totals in the monthly report are wrong", cwd: "/Users/you/work/api", status: "idle", model: { provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5", reasoning: true }, thinking: "medium", context: { tokens: 41_000, window: 1_000_000, percent: 4.1 }, cost: 0.42, last: "All green. Want me to open a PR?", herdr: true },
+		info: { agent: "f-api", pid: 101, sessionId: "s1", name: "api", task: "The totals in the monthly report are wrong", cwd: "/Users/you/work/api", status: "idle", model: { provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5", reasoning: true }, thinking: "medium", context: { tokens: 41_000, window: 1_000_000, percent: 4.1 }, cost: 0.42, last: "All green. Want me to open a PR?", herdr: true, reload: "ready" },
 		items,
 		n: 0,
 	},
@@ -219,6 +219,11 @@ function link(f: Fake, cfg: typeof config | typeof boxConfig, secret: string): v
 				(onBox ? boxFakes : fakes).push(nf);
 				link(nf, cfg, secret);
 				return { name: nf.info.name, paneId: `p${n}` };
+			}
+			// The menu's Reload pi: logged so shots can see it reached pi.
+			if (m === "reload") {
+				console.log(`reload ${f.info.agent}`);
+				return { ok: true, deferred: f.info.status !== "idle" };
 			}
 			if (m === "commands") return [{ name: "review", description: "Review the current diff" }, { name: "compact", description: "Compact the conversation context" }];
 			if (m === "answer") {

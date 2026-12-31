@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { MAX_RECORDING } from "pi-speech/phone-drafts";
-import { Hub, MAX_BODY } from "../src/hub.ts";
+import { Hub, MAX_BODY, snapshotWeb, webBuild } from "../src/hub.ts";
 import { HubLink, closeProcessHub, processHub } from "../src/link.ts";
 import { type AgentInfo, PROTOCOL } from "../src/protocol.ts";
 import { DeviceStore, PushStore } from "../src/store.ts";
@@ -62,7 +62,9 @@ test("pairing, encrypted rpc, routing to the linked pi, and streaming with repla
 		const h = await phone.rpc("hub");
 		assert.deepEqual(h.agents.map((a: AgentInfo) => a.agent), ["A"]);
 		assert.equal(h.protocol, PROTOCOL);
-		assert.deepEqual(h.features, ["voice", "voiceSession", "speak", "voices", "learn", "machines"]);
+		assert.deepEqual(h.features, ["voice", "voiceSession", "speak", "voices", "learn", "machines", "reload"]);
+		assert.match(h.build, /^[0-9a-f]{16}$/, "the build of the page it serves");
+		assert.match(await (await fetch(`http://127.0.0.1:${hub.port}/`)).text(), new RegExp(`<meta name="pi-build" content="${h.build}">`));
 		assert.deepEqual(await phone.rpc("agent", { agent: "A", m: "snapshot", p: { limit: 5 } }), { echoed: "snapshot" });
 		assert.deepEqual(calls.at(-1).p, { limit: 5, _device: { id: phone.d, name: "test phone" } });
 		await assert.rejects(phone.rpc("agent", { agent: "A", m: "fail" }), /boom/);
@@ -299,4 +301,121 @@ test("devices paired with the removed view-only role are locked out", async () =
 		["ok"],
 	);
 	assert.equal(store.get("old"), undefined);
+});
+
+test("the page carries its build, a hash of everything the hub serves", () => {
+	const a = snapshotWeb();
+	const build = webBuild(a);
+	assert.match(build ?? "", /^[0-9a-f]{16}$/);
+	assert.equal(webBuild(snapshotWeb()), build, "the same files, the same build");
+	assert.equal(webBuild(undefined), undefined);
+});
+
+const linkFor = (port: number, i: AgentInfo, onMessage?: (m: any) => void) => {
+	const l = new HubLink({ config: () => ({ port, enabled: false }), secret: SECRET, info: () => i, onRequest: () => ({ ok: true }), onMessage });
+	l.start();
+	return l;
+};
+
+test("a session that reloads keeps its place on the phone; one that quits or doesn't come back is gone", async () => {
+	const port = await freePort();
+	const hub = new Hub({ config: { port, enabled: false }, secret: SECRET, devices: new DeviceStore(tmp()), returnMs: 400 });
+	await hub.listen();
+	const links: HubLink[] = [];
+	try {
+		links.push(linkFor(port, info("A")));
+		await until(() => links[0].linked);
+		const phone = new Phone();
+		await phone.pair(hub.createPairing().links[0].url);
+		await phone.stream(undefined, "A");
+		phone.events = [];
+
+		// /reload: the old runtime says it comes back, and closes.
+		links[0].stop({ t: "bye", reason: "reload" });
+		await new Promise((r) => setTimeout(r, 100));
+		assert.deepEqual((await phone.rpc("hub")).agents.map((a: AgentInfo) => a.agent), ["A"], "still listed between runtimes");
+		await assert.rejects(phone.rpc("agent", { agent: "A", m: "snapshot" }), /reloading/);
+		links.push(linkFor(port, info("A")));
+		await phone.waitFor((e) => e.type === "reset" && e.agent === "A");
+		assert.deepEqual(phone.events.map((e) => e.type), ["info", "reset"], "no gone: info, then reload the transcript");
+		assert.deepEqual(await phone.rpc("agent", { agent: "A", m: "snapshot" }), { ok: true });
+
+		// Quitting is gone at once.
+		phone.events = [];
+		links[1].stop({ t: "bye", reason: "quit" });
+		await phone.waitFor((e) => e.type === "gone", 300);
+
+		// One that said it comes back but doesn't: gone after returnMs.
+		links.push(linkFor(port, info("B")));
+		await until(() => links[2].linked);
+		phone.events = [];
+		links[2].stop({ t: "bye", reason: "new" });
+		await new Promise((r) => setTimeout(r, 150));
+		assert.equal(phone.events.some((e) => e.type === "gone"), false);
+		await phone.waitFor((e) => e.type === "gone" && e.agent === "B", 1000);
+		assert.deepEqual((await phone.rpc("hub")).agents, []);
+		phone.close();
+	} finally {
+		for (const l of links) l.stop();
+		hub.close();
+	}
+});
+
+test("reload every session: each pi is asked; the hub restarts once the idle ones and its own are back", async () => {
+	const port = await freePort();
+	let restarts = 0;
+	const hub = new Hub({ config: { port, enabled: false }, secret: SECRET, devices: new DeviceStore(tmp()), onRestart: () => restarts++, reloadAllMs: 600 });
+	await hub.listen();
+	const heard: string[] = [];
+	const own = { ...info("H"), pid: process.pid, status: "working" as const, name: "host" };
+	const idle = { ...info("I"), pid: 2, name: "idle" };
+	const old = { ...info("O"), pid: 3, name: "older" };
+	const links = [
+		linkFor(port, own, (m) => m.t === "reload" && heard.push(`H ${m.from}`)),
+		linkFor(port, idle, (m) => m.t === "reload" && heard.push(`I ${m.from}`)),
+		linkFor(port, old), // an older pi-mobile: hears nothing, never comes back
+	];
+	try {
+		await until(() => links.every((l) => l.linked));
+		const phone = new Phone();
+		await phone.pair(hub.createPairing().links[0].url);
+		const r = await phone.rpc("reloadAll");
+		assert.deepEqual(r, { ok: true, sessions: 3, later: ["host"] });
+		await until(() => heard.length === 2);
+		assert.deepEqual(heard.sort(), ["H test phone", "I test phone"]);
+		assert.deepEqual(await phone.rpc("reloadAll"), r, "asking again while it runs starts nothing new");
+		assert.equal(heard.length, 2);
+
+		// The idle one reloads and is back; the hub's own pi is still working.
+		links[1].stop({ t: "bye", reason: "reload" });
+		links.push(linkFor(port, idle));
+		await until(() => links[3].linked);
+		await new Promise((r) => setTimeout(r, 800));
+		assert.equal(restarts, 0, "waits for its own pi, past the time limit for the others");
+
+		// The hub's own pi finishes its run and reloads: the hub restarts with its new code.
+		links[0].stop({ t: "bye", reason: "reload" });
+		links.push(linkFor(port, own));
+		await until(() => restarts === 1, 2000);
+		phone.close();
+	} finally {
+		for (const l of links) l.stop();
+		hub.close();
+	}
+});
+
+test("a pi waiting to reload leaves hosting a restarted hub to the others", async () => {
+	const port = await freePort();
+	let hold = true;
+	const l = new HubLink({ config: () => ({ port, enabled: false }), secret: SECRET, info: () => info("W"), onRequest: () => null, holdHosting: () => hold });
+	l.start();
+	try {
+		await new Promise((r) => setTimeout(r, 1200));
+		assert.equal(processHub(), undefined, "it held off");
+		hold = false;
+		await until(() => l.linked && !!processHub(), 8000);
+	} finally {
+		l.stop();
+		closeProcessHub();
+	}
 });

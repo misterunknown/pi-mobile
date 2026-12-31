@@ -254,6 +254,24 @@ async function session(theme, width, flow) {
 				await shot("10-menu");
 				await closeSheet();
 			});
+			// Reload pi (this session, as /reload) reaches pi; Reload every session asks the computer.
+			await step("reload", async () => {
+				const toastText = () => page.evaluate(() => [...document.querySelectorAll(".toast")].map((t) => t.textContent).join(" | "));
+				await tap("#menuBtn");
+				const rows = await page.evaluate(() => [...document.querySelectorAll(".sheet-panel .row")].map((r) => r.textContent));
+				if (!rows.some((r) => r.includes("Reload pi")) || !rows.some((r) => r.includes("Reload every session") && r.includes("then this app")))
+					throw new Error(`menu rows: ${JSON.stringify(rows)}`);
+				await tap(".sheet-panel .row", "Reload pi");
+				await sleep(300);
+				const one = { logged: /reload f-api/.test(buf), toast: await toastText() };
+				await tap("#menuBtn");
+				await tap(".sheet-panel .row", "Reload every session");
+				await sleep(300);
+				const all = { toast: await toastText() };
+				report.checks[`${tag} reload this session, then every session`] = { one, all };
+				if (!one.logged || !/Reloading api/.test(one.toast) || !/Reloading every session on MacBook Pro/.test(all.toast))
+					throw new Error(`reload: ${JSON.stringify({ one, all })}`);
+			});
 			await step("models", async () => {
 				// Below 300 px the header has no model chip; the menu's Model row opens the same sheet.
 				if (width <= 300) {
