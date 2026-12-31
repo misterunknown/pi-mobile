@@ -1502,13 +1502,58 @@
 		sheetGone = null;
 		f?.();
 	}
+	// A sheet opened from a sheet stacks on it (the menu's Model, Sessions' New session, Add a computer's scan): Back
+	// and the header's back button go to the one below, each level with its own history entry; ✕, the backdrop,
+	// Escape and a choice close them all. A sheet with the title of one already open takes that one's place instead
+	// of stacking: redrawn in place (Model loading, then its list), or back to where you came from (Cancel back to
+	// Devices, Scan's Cancel back to Add a computer), where it keeps that sheet's scroll and focus.
+	let sheetStack = []; // { key, build, head, scroll, focus }, the open one last
+	const sheetPanel = () => $("sheet").querySelector(".sheet-panel");
+	const sheetLayer = (level) => `sheet:${level}`;
 	/** Bottom sheet. `head` gives it a title (and subtitle) with a close button. */
 	function openSheet(build, head) {
+		const entry = { key: head?.title ?? "", build, head, scroll: 0, focus: "" };
+		if ($("sheet").hidden) {
+			sheetOpener = document.activeElement;
+			sheetStack = [entry];
+		} else {
+			const at = sheetStack.findIndex((e) => e.key === entry.key);
+			if (at >= 0) {
+				if (at < sheetStack.length - 1) Object.assign(entry, { scroll: sheetStack[at].scroll, focus: sheetStack[at].focus });
+				for (; sheetStack.length > at + 1; sheetStack.pop()) dropLayer(sheetLayer(sheetStack.length));
+				sheetStack[at] = entry;
+			} else {
+				const top = sheetStack.at(-1);
+				const panel = sheetPanel();
+				top.scroll = panel.scrollTop;
+				top.focus = panel.contains(document.activeElement) ? document.activeElement.textContent : "";
+				sheetStack.push(entry);
+			}
+		}
+		pushLayer(sheetLayer(sheetStack.length), sheetBack);
+		renderSheet(entry);
+	}
+	/** Back from the open sheet to the one it was opened from; from the first, closes. */
+	function sheetBack() {
+		if (sheetStack.length <= 1) return closeSheet();
+		dropLayer(sheetLayer(sheetStack.length));
+		sheetStack.pop();
+		renderSheet(sheetStack.at(-1));
+	}
+	function renderSheet({ build, head, scroll, focus }) {
 		endSheet();
 		const body = $("sheetBody");
 		body.replaceChildren();
+		const below = sheetStack.length > 1 ? sheetStack.at(-2) : null;
 		if (head) {
 			const h = el("div", "sheet-head");
+			if (below) {
+				const b = el("button", "sheet-prev");
+				b.setAttribute("aria-label", below.head?.title ? `Back to ${below.head.title}` : "Back");
+				b.appendChild(icon("chev-right"));
+				b.onclick = sheetBack;
+				h.appendChild(b);
+			}
 			const g = el("div", "grow");
 			const t = el("h2", "", head.title);
 			t.id = "sheetTitle";
@@ -1523,22 +1568,23 @@
 			body.appendChild(h);
 		}
 		build(body);
-		const panel = $("sheet").querySelector(".sheet-panel");
+		const panel = sheetPanel();
 		if (head) panel.setAttribute("aria-labelledby", "sheetTitle");
 		else panel.removeAttribute("aria-labelledby");
-		if ($("sheet").hidden) sheetOpener = document.activeElement;
-		pushLayer("sheet", closeSheet);
 		$("sheet").hidden = false;
-		panel.scrollTop = 0;
-		// A sheet that opened by itself (an offer from another computer) starts at its title, so nothing
-		// looks pre-selected; one you opened starts at its first control.
-		const first = head?.unprompted ? $("sheetTitle") : panel.querySelector(".row, .btn, input, button:not(.sheet-close)") || panel.querySelector("button");
+		panel.scrollTop = scroll;
+		// Back on a sheet: the control that opened the next one. A sheet that opened by itself (an offer from another
+		// computer) starts at its title, so nothing looks pre-selected; one you opened starts at its first control.
+		const controls = [...panel.querySelectorAll(".row, .btn, input, button:not(.sheet-close):not(.sheet-prev)")];
+		const first =
+			(focus && controls.find((c) => c.textContent === focus)) ||
+			(head?.unprompted ? $("sheetTitle") : controls[0] || panel.querySelector("button"));
 		first?.focus({ preventScroll: true });
 	}
 	function closeSheet() {
 		if ($("sheet").hidden) return;
 		endSheet();
-		dropLayer("sheet");
+		for (; sheetStack.length; sheetStack.pop()) dropLayer(sheetLayer(sheetStack.length));
 		$("sheet").hidden = true;
 		sheetOpener?.focus?.({ preventScroll: true });
 		sheetOpener = null;
@@ -1570,9 +1616,10 @@
 	}
 
 	function sessionsSheet() {
-		const all = sortedAgents();
 		openSheet(
 			(body) => {
+				// Read when drawn: Back from New session draws it again.
+				const all = sortedAgents();
 				if (!all.length) body.appendChild(el("p", "note", "No pi session is shared right now. Run /remote in pi on your computer."));
 				const buckets = [
 					["Needs you", all.filter((a) => urgency(a) === 0)],
@@ -2168,9 +2215,9 @@
 	function machineSheet(id) {
 		const m = fleet.machines.find((x) => x.id === id);
 		if (!m) return;
-		const sessions = fleet.agentsOf(id).map((a) => S.agents.get(a)).filter(Boolean);
 		openSheet(
 			(body) => {
+				const sessions = fleet.agentsOf(id).map((a) => S.agents.get(a)).filter(Boolean);
 				if (sessions.length) {
 					section(body, "Sessions", sessions.length);
 					const g = group(body);

@@ -286,24 +286,47 @@ async function session(theme, width, flow) {
 				const open = await at();
 				await back();
 				const sessions = await at();
-				// A sheet opened from another (the menu's Model, Sessions' New session) is still one sheet: one Back.
-				await tap("#menuBtn");
-				await tap(".sheet-panel .row", "Reload transcript");
+				// A sheet opened from another stacks on it: Back (and the header's back button) goes to the one below.
+				const title = () => page.evaluate(() => document.querySelector("#sheetTitle")?.textContent ?? "");
 				await tap("#sessionBtn");
 				await tap(".sheet-panel .btn", "New session");
 				await sleep(200);
+				const child = { ...(await at()), title: await title(), backBtn: await page.evaluate(() => document.querySelector(".sheet-prev")?.getAttribute("aria-label") ?? "") };
+				await shot("12c-new-session-from-sessions");
+				await back();
+				const parent = { ...(await at()), title: await title() };
 				await back();
 				const replaced = await at();
+				await tap("#menuBtn");
+				await tap(".sheet-panel .row", "Add a computer");
+				await tap(".sheet-prev");
+				const viaButton = { ...(await at()), title: await title(), focused: await page.evaluate(() => document.activeElement?.querySelector?.(".title")?.textContent ?? "") };
+				await tap(".sheet-close");
+				await sleep(300);
+				const afterX = await at();
+				// A sheet redrawn in place (Model: loading, then its list) is one level.
+				if (width > 300) {
+					await tap("#modelBtn");
+					await sleep(400);
+				}
+				const model = width > 300 ? await at() : { depth: 1, sheet: true };
+				if (width > 300) await back();
 				for (let i = 0; i < 3; i++) {
 					await tap("#menuBtn");
 					await tap(".sheet-close");
 				}
 				await sleep(300);
 				const closed = await at();
-				const out = { start, open, sessions, replaced, closed };
-				report.checks[`${tag} back closes the sheet`] = out;
+				const out = { start, open, sessions, child, parent, replaced, viaButton, afterX, model, closed };
+				report.checks[`${tag} back closes the sheet, or goes to the one below`] = out;
 				const inApp = (s) => s.url === start.url && !s.sheet && s.depth === 0;
-				if (!open.sheet || open.depth !== 1 || !inApp(sessions) || !inApp(replaced) || !inApp(closed) || closed.len > start.len + 1)
+				if (
+					!open.sheet || open.depth !== 1 || !inApp(sessions) ||
+					child.title !== "New session" || child.depth !== 2 || child.backBtn !== "Back to Sessions" ||
+					parent.title !== "Sessions" || parent.depth !== 1 || !inApp(replaced) ||
+					viaButton.title !== "pi mobile" || viaButton.depth !== 1 || viaButton.focused !== "Add a computer" || !inApp(afterX) ||
+					model.depth !== 1 || !inApp(closed) || closed.len > start.len + 2
+				)
 					throw new Error(`back: ${JSON.stringify(out)}`);
 			});
 			await step("slash", async () => {
