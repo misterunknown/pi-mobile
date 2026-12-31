@@ -35,7 +35,11 @@ const laptop = { id: "fx-laptop", name: "MacBook Pro" };
 const https = process.env.PI_MOBILE_FIXTURE_HTTPS;
 // A second phone paired yesterday, so Devices shows two of a kind told apart by when each was paired.
 const devices = new DeviceStore(dir);
-devices.add({ id: "fx-old-phone", name: "Android · Chrome", key: b64u(randomKey()), role: "control", createdAt: Date.now() - 86_400_000 - 3_600_000, lastSeenAt: Date.now() - 86_400_000 });
+// Yesterday at noon, so it reads "yesterday" whenever the shots run (now − 25 h is the day before yesterday after midnight).
+const yesterday = new Date();
+yesterday.setDate(yesterday.getDate() - 1);
+yesterday.setHours(12, 0, 0, 0);
+devices.add({ id: "fx-old-phone", name: "Android · Chrome", key: b64u(randomKey()), role: "control", createdAt: yesterday.getTime(), lastSeenAt: yesterday.getTime() + 3_600_000 });
 const hub = new Hub({
 	config,
 	secret: SECRET,
