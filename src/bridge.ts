@@ -24,7 +24,7 @@ import {
 	toolTitle,
 } from "./protocol.ts";
 import type { Config } from "./store.ts";
-import { inHerdr, spawnPi } from "./herdr.ts";
+import { inHerdr, newSessionFolder, spawnPi } from "./herdr.ts";
 import { hasTmux, spawnInTmux } from "./tmux.ts";
 import type { VoiceHost } from "pi-speech/host";
 import { countWord, describeActivity, firstSentences, speakable } from "pi-speech/speech";
@@ -88,6 +88,7 @@ export class Bridge {
 	private infoTimer?: NodeJS.Timeout;
 	private keyCounter = 0;
 	private readonly pi: ExtensionAPI;
+	private readonly config: () => Config;
 	voice?: VoiceHost;
 	onState: (s: LinkState) => void = () => {};
 	onMessage: (msg: any) => void = () => {};
@@ -95,6 +96,7 @@ export class Bridge {
 	constructor(pi: ExtensionAPI, ctx: ExtensionContext, config: () => Config, secret: string) {
 		this.pi = pi;
 		this.ctx = ctx;
+		this.config = config;
 		this.link = new HubLink({
 			config,
 			secret,
@@ -191,6 +193,8 @@ export class Bridge {
 			}
 		} catch {}
 		const usage = safe(() => ctx.getContextUsage());
+		const herdr = inHerdr();
+		const tmux = !herdr && hasTmux();
 		return {
 			agent: agentId(),
 			pid: process.pid,
@@ -205,8 +209,9 @@ export class Bridge {
 			cost: Math.round(cost * 10000) / 10000,
 			queued: safe(() => ctx.hasPendingMessages()) ?? false,
 			last,
-			herdr: inHerdr() || undefined,
-			tmux: (!inHerdr() && hasTmux()) || undefined,
+			herdr: herdr || undefined,
+			tmux: tmux || undefined,
+			newSessionFolder: herdr || tmux ? newSessionFolder(safe(() => this.config().newSessionFolder)) : undefined,
 			spawn: process.env.PI_MOBILE_SPAWN || undefined,
 			since: this.status === "working" && this.runStartedAt ? this.runStartedAt : undefined,
 		};

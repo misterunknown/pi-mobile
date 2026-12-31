@@ -80,9 +80,21 @@ export interface SpawnRequest {
 	spawnId: string;
 }
 
+/** `~` at the start is the home folder. */
+export function homeFolder(raw: string): string {
+	return raw.replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
+}
+
+/** The phone's New session form starts in `newSessionFolder` (config.json) when it is set and absolute (or ~). */
+export function newSessionFolder(raw: unknown): string | undefined {
+	if (typeof raw !== "string" || !raw.trim()) return undefined;
+	const cwd = homeFolder(raw.trim());
+	return isAbsolute(cwd) ? cwd : undefined;
+}
+
 /** The folder a new session starts in: absolute (or ~), and there on this machine. */
 export function startFolder(raw: string): string {
-	const cwd = raw.replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
+	const cwd = homeFolder(raw);
 	if (!isAbsolute(cwd)) throw new Error("choose an absolute folder");
 	let isDir = false;
 	try {

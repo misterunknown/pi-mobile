@@ -45,7 +45,7 @@ Weights are 500/550/600/650/700. Titles get `letter-spacing: -.01em`. Numbers th
   | Full-width buttons | 50 |
   | Voice-mode buttons | 68–72 |
 
-  Never shrink a target to fit a narrow screen; drop a label instead. For example, `.stop-btn` loses its text at 360 px. Below 300 px (the iOS app narrows the viewport to ~244 px at the largest text sizes) the header drops the model chip and the menu shows a **Model** row instead, so the session name keeps the room; nothing may scroll sideways (`shots` fails on it). Check narrow work with `npm run shots -- --width 244,275,320`.
+  Never shrink a target to fit a narrow screen; drop a label instead. For example, `.stop-btn` loses its text at 360 px. Below 300 px (the iOS app narrows the viewport to ~244 px at the largest text sizes) the header drops the model chip and the New session plus (the menu shows a **Model** row instead and keeps **New session**), so the session name keeps the room; nothing may scroll sideways (`shots` fails on it). Check narrow work with `npm run shots -- --width 244,275,320`.
 - Every fixed edge adds `--safe-t` / `--safe-b`, except the composer while the on-screen keyboard is up (`html.kb`, set by `keyboard()` in `app.js` from the iPhone app's `keyboard` call or `visualViewport`): iOS keeps `safe-area-inset-bottom` at 34 px with the keyboard open, so the app shrinks to the visible height (`--kb`) and the composer sits 8 px above the keyboard, also when the field was focused from code (after a dictation), when WebKit wouldn't scroll it into view. The empty-session greeting steps aside meanwhile. Nothing relies on the keyboard's Done (the iPhone app hides that bar): a swipe down on the transcript puts the keyboard away, as do sending and the web blurring the field. `shots` checks all of it with an emulated 34 px inset and a simulated keyboard.
 
 ### 2.3 Colour
@@ -115,7 +115,7 @@ Current set: `chev-down chev-right more plus arrow-up arrow-down stop mic-off mi
 ## 3. Layout of the app
 
 ```
-header#top      session button (dot · name · status line) · model pill · menu
+header#top      session button (dot · name · status line) · model pill · new session (plus) · menu
 .attention      another session's question (amber bar)        ← under the header
 main#scroller   transcript (.msg.user bubbles, .msg.assistant flush, .tool rows)
 #prompts        pi's question card(s) above the composer      ← what needs you, in the thumb zone
@@ -138,7 +138,7 @@ The helpers are in `web/app.js`. `voice.js` gets them through `window.PiMobile`.
 | Two-way choice | `.seg` with `button[aria-pressed]`; `.seg.wide` in sheets | Exactly two or three short options; the selected one uses `--seg-on` + `--shadow-1` |
 | Several choices | `.chips` | A short set of equal options, e.g. thinking levels |
 | pi's question | `.prompt` (`.eyebrow` "pi asks", `.ptitle`, `.pmsg`, `.pact`, `.pfoot`) | The same card in the transcript and in voice mode. Two answers side by side; more go in a column (`.pact.col`). Primary is accent; irreversible is `.danger` and names the action ("Yes, do it") |
-| Buttons | `.btn` / `.btn.primary` (full width), `.pill` / `.pill.primary`, `.icon-btn`, `.stop-btn`, `.send.ready` | At most one primary per view. Icon-only buttons need `aria-label` |
+| Buttons | `.btn` / `.btn.primary` (full width), `.pill` / `.pill.primary`, `.icon-btn`, `.stop-btn`, `.send.ready` | At most one primary per view. The header's plus (`#newBtn`) opens New session, as Sessions → New session and the menu's row do; it shows while some session can start one (herdr or tmux). Icon-only buttons need `aria-label` |
 | Composer's last button | `#voiceBtn.send.voice-go` ("Voice mode", waveform) and `#sendBtn.send` ("Send") in one spot; `updateSend()` in `app.js` shows exactly one | Empty composer: voice mode, the primary (accent fill). Text, an image or a draft: Send. Focus moves with the swap. While dictating, voice mode hides and keeps its place (`visibility: hidden`): the recorder's ✓ and ✕ are the actions, and the mic doesn't move under the finger. Composer buttons are 40 px discs with a 44 px touch area. The menu's Voice section also has **Voice mode** |
 | Status | `.dot.idle/.working/.waiting/.gone`, `.badge`, `.session-sub.waiting/.working` | Always next to words |
 | Banners | `.attention` (another session asks), `.banner` (connection), `.onboard` (one-time offer) | Under the header, one line, the whole bar is the target |
@@ -204,7 +204,7 @@ npm run shots -- --only voice --theme dark --width 390 --out /tmp/s
 ```
 
 `shots` (`test/ui/shots.mjs`) uses `puppeteer-core` with the local Chrome; set `CHROME=/path` if it is not in the usual place. It covers six flows:
-- **app:** pairing, sessions, transcript, open tools, working, confirm and select questions, menu, models, new session, slash commands, and focus rings, including inside a sheet;
+- **app:** pairing, sessions, transcript, open tools, working, confirm and select questions, menu, models, new session (from Sessions and from the header's plus, in the computer's `newSessionFolder`), slash commands, and focus rings, including inside a sheet;
 - **voice:** dictation, every voice-mode state, mute, the settings sheet, push to talk with a real held press;
 - **draft:** a long dictation forming into a draft with the real drafting engine and a scripted recogniser and models (`window.PiDraftDebug` shortens the chunks; the microphone is a buzz made in the page): forming, a change glowing, the 9-minute warning, the check, dictating a change, the change (struck through), the same without motion (margin marks), editing as text, sent, kept as text, and lost by the computer while forming (`lose` on the fixture's stdin): the sheet says so, then ✓ makes the whole recording a dictation;
 - **picker:** the voice picker from the menu and from voice mode;

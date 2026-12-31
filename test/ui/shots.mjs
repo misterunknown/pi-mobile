@@ -252,6 +252,8 @@ async function session(theme, width, flow) {
 			await step("menu", async () => {
 				await tap("#menuBtn");
 				await shot("10-menu");
+				const rows = await page.evaluate(() => [...document.querySelectorAll(".sheet-panel .row .title")].map((t) => t.textContent));
+				if (!rows.includes("New session")) throw new Error(`menu without New session: ${JSON.stringify(rows)}`);
 				await closeSheet();
 			});
 			await step("models", async () => {
@@ -269,6 +271,23 @@ async function session(theme, width, flow) {
 				await tap("#sessionBtn");
 				await tap(".sheet-panel .btn", "New session");
 				await shot("12-new-session");
+				await closeSheet();
+			});
+			await step("new-session-button", async () => {
+				// The header's plus (below 300 px the menu's row) opens the same form, in the computer's start folder.
+				if (width <= 300) {
+					await tap("#menuBtn");
+					await tap(".sheet-panel .row", "New session");
+				} else await tap("#newBtn");
+				await sleep(300);
+				const s = await page.evaluate(() => ({
+					title: document.querySelector("#sheetTitle")?.textContent ?? "",
+					folder: document.querySelector(".sheet-panel input")?.value,
+					folders: [...document.querySelectorAll("#folders option")].map((o) => o.value),
+				}));
+				report.checks[`${tag} new session from the header starts in newSessionFolder`] = s;
+				if (s.title !== "New session" || s.folder !== "/Users/you/work" || !s.folders.includes("/Users/you/work")) throw new Error(`new session from the header: ${JSON.stringify(s)}`);
+				await shot("12b-new-session-header");
 				await closeSheet();
 			});
 			await step("slash", async () => {

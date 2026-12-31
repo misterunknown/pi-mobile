@@ -119,7 +119,7 @@ Limits in the browser: on the phone, voice needs the HTTPS address. On iPhone th
 If you run pi inside [herdr](https://herdr.dev), pi-mobile adds two things; outside herdr they switch off:
 
 - **herdr's sidebar shows pi's questions.** Any pi dialog marks the pane *blocked*, so herdr and your phone agree on who needs you.
-- **Start sessions from the phone.** Sessions → **New session**: pick a folder and an optional first prompt. herdr opens a tab there, starts pi, and the phone opens the new session.
+- **Start sessions from the phone.** The **+** in the header (also in **⋯** and under Sessions) → **New session**: pick a folder and an optional first prompt. herdr opens a tab there, starts pi, and the phone opens the new session. The folder starts as the open session's, or as `newSessionFolder` in `config.json` when set (absolute or `~/…`, e.g. `"newSessionFolder": "~/work"`).
 
 ## tmux (optional)
 

@@ -392,6 +392,7 @@
 				loadCurrent();
 			}
 			if (agent === S.current) setHeader();
+			else setNewBtn();
 			updateTitle();
 			renderAttention();
 			return;
@@ -399,6 +400,7 @@
 		if (ev.type === "gone") {
 			S.agents.delete(agent);
 			S.prompts.delete(agent);
+			setNewBtn();
 			if (agent === S.current) {
 				toast("That pi session stopped sharing", "warning");
 				S.current = pickAgent();
@@ -1136,6 +1138,7 @@
 		const info = S.agents.get(S.current);
 		const dot = $("statusDot");
 		$("menuBtn").hidden = !S.device;
+		setNewBtn();
 		const others = sortedAgents().filter((a) => a.agent !== S.current && urgency(a) === 0).length;
 		$("top").classList.toggle("bare", !S.device);
 		if (!info) {
@@ -1166,6 +1169,22 @@
 		} else mb.hidden = true;
 		updateComposer();
 		updateTitle();
+	}
+
+	/** Some session can start new ones (herdr or tmux on its computer). */
+	const canStart = () => [...S.agents.values()].some((a) => a.herdr || a.tmux);
+
+	/** One session per computer that can start sessions carries the request there; herdr's first. */
+	function startersByMachine() {
+		const starters = new Map();
+		for (const a of [...S.agents.values()].sort((x, y) => Number(!!y.herdr) - Number(!!x.herdr)))
+			if ((a.herdr || a.tmux) && !starters.has(fleet.machineOf(a.agent))) starters.set(fleet.machineOf(a.agent), a.agent);
+		return starters;
+	}
+
+	/** The header's New session button: shown while some session can start one; it comes and goes with them. */
+	function setNewBtn() {
+		$("newBtn").hidden = !S.device || !canStart();
 	}
 
 	function shortModel(name) {
@@ -1558,7 +1577,7 @@
 					const g = group(body);
 					for (const m of away) row(g, { lead: el("span", "lead dot gone"), title: m.name || "Computer", sub: awayLine(m), cls: "plain", onclick: () => machineSheet(m.id) });
 				}
-				if (all.some((a) => a.herdr || a.tmux)) {
+				if (canStart()) {
 					const add = el("button", "btn");
 					add.append(icon("plus"), "New session");
 					add.onclick = () => newSessionSheet();
@@ -1574,13 +1593,12 @@
 	 * maybe a first prompt.
 	 */
 	function newSessionSheet(machineId) {
-		// One session per computer that can start sessions carries the request there; herdr's first.
-		const starters = new Map();
-		for (const a of [...S.agents.values()].sort((x, y) => Number(!!y.herdr) - Number(!!x.herdr)))
-			if ((a.herdr || a.tmux) && !starters.has(fleet.machineOf(a.agent))) starters.set(fleet.machineOf(a.agent), a.agent);
+		const starters = startersByMachine();
 		const target = machineId && starters.has(machineId) ? machineId : starters.has(fleet.machineOf(S.current)) ? fleet.machineOf(S.current) : [...starters.keys()][0];
 		const starter = starters.get(target);
-		const folders = [...new Set([...S.agents.values()].filter((a) => fleet.machineOf(a.agent) === target).map((a) => a.cwd))].sort();
+		// The computer's own start folder (`newSessionFolder` in its config.json) comes first, then the open session's.
+		const preset = S.agents.get(starter)?.newSessionFolder;
+		const folders = [...new Set([...S.agents.values()].filter((a) => fleet.machineOf(a.agent) === target).map((a) => a.cwd).concat(preset || []))].sort();
 		const where = fleet.get(target)?.name || "your computer";
 		openSheet((body) => {
 			if (starters.size > 1) {
@@ -1598,7 +1616,7 @@
 				body.appendChild(seg);
 			}
 			const folder = el("input");
-			folder.value = (fleet.machineOf(S.current) === target && S.agents.get(S.current)?.cwd) || folders[0] || "";
+			folder.value = preset || (fleet.machineOf(S.current) === target && S.agents.get(S.current)?.cwd) || folders[0] || "";
 			folder.placeholder = "/path/to/project";
 			folder.setAttribute("list", "folders");
 			const list = el("datalist");
@@ -1699,6 +1717,11 @@
 			// Narrow screens hide the header's model chip (app.css), so the menu offers it.
 			if (info?.model && getComputedStyle($("modelBtn")).display === "none")
 				add("Model", modelSheet, "", "chip", `${shortModel(info.model.name || info.model.id)}${info.thinking ? ` · thinking ${info.thinking}` : ""}`);
+			if (canStart()) {
+				const starters = startersByMachine();
+				const starter = S.agents.get(starters.get(fleet.machineOf(S.current)) ?? [...starters.values()][0]);
+				add("New session", () => newSessionSheet(), "", "plus", `Start pi in a new ${starter?.herdr ? "herdr tab" : "tmux window"}`);
+			}
 			if (S.current) {
 				add("Compact context", async () => {
 					closeSheet();
@@ -2499,6 +2522,7 @@
 		new ResizeObserver(() => document.documentElement.style.setProperty("--composer-h", `${composer.offsetHeight || 0}px`)).observe(composer);
 		$("sessionBtn").onclick = () => S.device && sessionsSheet();
 		$("modelBtn").onclick = modelSheet;
+		$("newBtn").onclick = () => S.device && newSessionSheet();
 		$("menuBtn").onclick = () => {
 			if (!S.device) return;
 			const before = JSON.stringify([S.push.native, S.consent]);

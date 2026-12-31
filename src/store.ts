@@ -36,6 +36,11 @@ export interface Config {
 	tailscale?: boolean;
 	/** HTTPS addresses of your other machines that aren't on Tailscale (`*.ts.net` is always allowed). */
 	machineOrigins?: string[];
+	/**
+	 * The folder the phone's New session form starts with (absolute or `~/…`); without it, the open
+	 * session's folder.
+	 */
+	newSessionFolder?: string;
 	/** iPhone push through Apple (APNs) with your own `.p8` key; set with /remote settings. */
 	apns?: ApnsConfig;
 }

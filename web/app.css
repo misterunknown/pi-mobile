@@ -211,11 +211,12 @@ header#top.bare .chev, header#top.bare .dot { display: none; }
 .icon-btn.small { width: 36px; height: 36px; }
 @media (max-width: 360px) { .model-btn { max-width: 26vw; padding: 0 10px; } }
 /* Very narrow (the iOS app's largest text sizes narrow the viewport to ~244 px): the session name
-   keeps the room; the model moves into the menu ("Model" row, shown only at this width). */
+   keeps the room; the model moves into the menu ("Model" row, shown only at this width), and New
+   session stays in the menu only. */
 @media (max-width: 300px) {
 	header#top { gap: 0; padding-right: 2px; padding-left: 2px; }
 	.session-btn { gap: 8px; padding: 4px 6px; }
-	#modelBtn { display: none; }
+	#modelBtn, #newBtn { display: none; }
 }
 
 .banner { align-self: center; margin-top: 8px; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; background: var(--panel-2); color: var(--text-2); font-size: 13px; font-weight: 550; }

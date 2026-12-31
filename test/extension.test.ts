@@ -1,7 +1,7 @@
 // Drives the extension through a fake pi host and a test phone speaking the real protocol.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -337,6 +337,22 @@ test("voice: long dictation as a draft is routed to the voice host, with a size 
 	await assert.rejects(call("draftEdit", { id: s.id, markdown: "- x" }), /still forming/);
 	assert.deepEqual(await call("draftClose", { id: s.id, how: "discard" }), { ok: true, transcriptKept: false });
 	await assert.rejects(call("draftFinish", { id: s.id }), /no longer open/);
+});
+
+test("a session that can start sessions tells the phone the start folder from config.json", async () => {
+	const path = join(stateDir(), "config.json");
+	const saved = readFileSync(path, "utf8");
+	try {
+		writeFileSync(path, JSON.stringify({ ...JSON.parse(saved), newSessionFolder: "~/work" }));
+		const info = (await call("snapshot")).info;
+		// Only herdr or tmux on this computer can start sessions; without them there is nothing to prefill.
+		assert.equal(info.newSessionFolder, info.herdr || info.tmux ? join(process.env.HOME!, "work") : undefined);
+		writeFileSync(path, JSON.stringify({ ...JSON.parse(saved), newSessionFolder: "work" }));
+		assert.equal((await call("snapshot")).info.newSessionFolder, undefined, "a relative folder is ignored");
+	} finally {
+		writeFileSync(path, saved);
+	}
+	assert.equal((await call("snapshot")).info.newSessionFolder, undefined, "not set: the phone uses the open session's folder");
 });
 
 test("terminal notifications are mirrored to the phone", async () => {

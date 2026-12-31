@@ -27,6 +27,8 @@ export interface AgentInfo {
 	herdr?: boolean;
 	/** Outside herdr with tmux installed: it starts new sessions for the phone in a tmux window. */
 	tmux?: boolean;
+	/** On a session that can start sessions: the folder the phone's New session form starts with (`newSessionFolder`). */
+	newSessionFolder?: string;
 	/** Set on a session the phone asked to start (herdr or tmux), so the phone can open it. */
 	spawn?: string;
 	/** When the current run started (ms epoch), for "Working · 0:42". */

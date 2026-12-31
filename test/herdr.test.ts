@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { extensionArgs, inHerdr, registerHerdrBlocked, spawnPi } from "../src/herdr.ts";
+import { extensionArgs, inHerdr, newSessionFolder, registerHerdrBlocked, spawnPi } from "../src/herdr.ts";
 import { Hub } from "../src/hub.ts";
 import { HubLink } from "../src/link.ts";
 import { DeviceStore, PushStore } from "../src/store.ts";
@@ -73,6 +73,23 @@ test("a new session opens a tab in the workspace already in that folder, else a 
 
 	await assert.rejects(spawnPi({ cwd: "relative/dir", spawnId: "x" }, fake), /absolute/);
 	await assert.rejects(spawnPi({ cwd: join(project, "missing"), spawnId: "x" }, fake), /not a folder/);
+});
+
+test("the New session form's start folder (newSessionFolder): absolute or ~, else none", () => {
+	const home = process.env.HOME;
+	process.env.HOME = "/home/you";
+	try {
+		assert.equal(newSessionFolder("~/work/infra"), "/home/you/work/infra");
+		assert.equal(newSessionFolder("~"), "/home/you");
+		assert.equal(newSessionFolder(" /srv/projects "), "/srv/projects");
+		assert.equal(newSessionFolder("work/infra"), undefined, "relative: the open session's folder instead");
+		assert.equal(newSessionFolder("~other/x"), undefined, "another user's ~ isn't expanded");
+		assert.equal(newSessionFolder(""), undefined);
+		assert.equal(newSessionFolder(undefined), undefined);
+		assert.equal(newSessionFolder(42), undefined);
+	} finally {
+		process.env.HOME = home;
+	}
 });
 
 test("a pi loaded with -e passes the same extension to the sessions it starts", () => {
