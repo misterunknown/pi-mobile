@@ -156,7 +156,7 @@ The helpers are in `web/app.js`. `voice.js` gets them through `window.PiMobile`.
 
 ## 5. Patterns
 
-- **What needs you comes first.** An open question is pi's question card above the composer, with nothing over it. Another session's question shows as the attention bar. The session list is grouped Needs you → Working → Idle.
+- **What needs you comes first.** An open question is pi's question card above the composer, with nothing over it (the transcript's "Scroll to latest" button steps aside while a card is open). Another session's question shows as the attention bar. The session list is grouped Needs you → Working → Idle.
 - **Choosing.**
   - Two modes: `.seg`.
   - A short list where the choice applies at once: rows with a check.

@@ -376,6 +376,8 @@ pre.diff .h { color: var(--muted); }
 /* ── pi asks ──────────────────────────────────────────────────────────────────── */
 #prompts { padding: 0 12px; max-height: 62dvh; overflow-y: auto; }
 #prompts:not(:empty) { padding-top: 8px; }
+/* Nothing over pi's question: "Scroll to latest" steps aside while a card is open (it sat on its buttons). */
+body:has(#prompts:not(:empty)) .jump { display: none; }
 .prompt { max-width: var(--measure); margin: 0 auto 8px; background: var(--surface); border: 1px solid var(--warn-line); border-radius: var(--r-l); padding: 16px; box-shadow: var(--shadow-2); animation: rise .24s var(--ease); }
 .prompt .eyebrow { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; letter-spacing: .02em; color: var(--warn); margin-bottom: 6px; }
 .prompt .eyebrow .i { width: 16px; height: 16px; }
