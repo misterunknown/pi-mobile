@@ -15,6 +15,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { createInterface } from "node:readline";
+import { b64u, randomKey } from "../../src/crypto.ts";
 import { Hub } from "../../src/hub.ts";
 import { HubLink } from "../../src/link.ts";
 import type { AgentInfo, Item } from "../../src/protocol.ts";
@@ -32,10 +33,13 @@ const config = { port, enabled: true, machineOrigins: [`http://127.0.0.1:${BOX_P
 const laptop = { id: "fx-laptop", name: "MacBook Pro" };
 // PI_MOBILE_FIXTURE_HTTPS=https://… pretends Tailscale Serve gave the hub that address (for the secure-address UI).
 const https = process.env.PI_MOBILE_FIXTURE_HTTPS;
+// A second phone paired yesterday, so Devices shows two of a kind told apart by when each was paired.
+const devices = new DeviceStore(dir);
+devices.add({ id: "fx-old-phone", name: "Android · Chrome", key: b64u(randomKey()), role: "control", createdAt: Date.now() - 86_400_000 - 3_600_000, lastSeenAt: Date.now() - 86_400_000 });
 const hub = new Hub({
 	config,
 	secret: SECRET,
-	devices: new DeviceStore(dir),
+	devices,
 	push: new PushStore(dir),
 	offers: new OfferStore(dir),
 	machine: laptop,

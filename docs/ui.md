@@ -139,6 +139,7 @@ The helpers are in `web/app.js`. `voice.js` gets them through `window.PiMobile`.
 | Several choices | `.chips` | A short set of equal options, e.g. thinking levels |
 | pi's question | `.prompt` (`.eyebrow` "pi asks", `.ptitle`, `.pmsg`, `.pact`, `.pfoot`) | The same card in the transcript and in voice mode. Two answers side by side; more go in a column (`.pact.col`). Primary is accent; irreversible is `.danger` and names the action ("Yes, do it") |
 | Buttons | `.btn` / `.btn.primary` (full width), `.pill` / `.pill.primary`, `.icon-btn`, `.stop-btn`, `.send.ready` | At most one primary per view. Icon-only buttons need `aria-label` |
+| Confirmation | `confirmSheet({ title, subtitle, notes, action, lead, run, back })` | Before what can't be undone (Unpair this device, Revoke a device, Remove a computer): the notes say what happens, then **Cancel** (`.btn`, focused, goes `back` to the sheet you came from) and the red `.btn.danger` that names the action. Never the browser's `confirm()` |
 | Composer's last button | `#voiceBtn.send.voice-go` ("Voice mode", waveform) and `#sendBtn.send` ("Send") in one spot; `updateSend()` in `app.js` shows exactly one | Empty composer: voice mode, the primary (accent fill). Text, an image or a draft: Send. Focus moves with the swap. While dictating, voice mode hides and keeps its place (`visibility: hidden`): the recorder's ✓ and ✕ are the actions, and the mic doesn't move under the finger. Composer buttons are 40 px discs with a 44 px touch area. The menu's Voice section also has **Voice mode** |
 | Status | `.dot.idle/.working/.waiting/.gone`, `.badge`, `.session-sub.waiting/.working` | Always next to words |
 | Banners | `.attention` (another session asks), `.banner` (connection), `.onboard` (one-time offer) | Under the header, one line, the whole bar is the target |
@@ -161,7 +162,7 @@ The helpers are in `web/app.js`. `voice.js` gets them through `window.PiMobile`.
   - A short list where the choice applies at once: rows with a check.
   - A list that opens something: rows with a trailing chevron.
   - A form: `.field` plus one `.btn.primary` at the bottom.
-- **Destructive actions** are red, say what they do, and sit after the safe option. In voice mode they also need the action named out loud.
+- **Destructive actions** are red, say what they do, and sit after the safe option. One you can't take back asks first, in `confirmSheet`. In voice mode they also need the action named out loud.
 - **Empty, loading and error states** are part of every view:
   - empty: `.empty`, a title and the exact command to run;
   - loading: a word plus `.spinner`, never a bare spinner;
@@ -204,7 +205,7 @@ npm run shots -- --only voice --theme dark --width 390 --out /tmp/s
 ```
 
 `shots` (`test/ui/shots.mjs`) uses `puppeteer-core` with the local Chrome; set `CHROME=/path` if it is not in the usual place. It covers six flows:
-- **app:** pairing, sessions, transcript, open tools, working, confirm and select questions, menu, models, new session, slash commands, and focus rings, including inside a sheet;
+- **app:** pairing, sessions, transcript, open tools, working, confirm and select questions, menu, Unpair and Revoke asking first (Cancel back to the menu and to Devices, which tells two phones of a kind apart by when each was paired), models, new session, slash commands, and focus rings, including inside a sheet;
 - **voice:** dictation, every voice-mode state, mute, the settings sheet, push to talk with a real held press;
 - **draft:** a long dictation forming into a draft with the real drafting engine and a scripted recogniser and models (`window.PiDraftDebug` shortens the chunks; the microphone is a buzz made in the page): forming, a change glowing, the 9-minute warning, the check, dictating a change, the change (struck through), the same without motion (margin marks), editing as text, sent, kept as text, and lost by the computer while forming (`lose` on the fixture's stdin): the sheet says so, then ✓ makes the whole recording a dictation;
 - **picker:** the voice picker from the menu and from voice mode;

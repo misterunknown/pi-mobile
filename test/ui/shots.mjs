@@ -254,6 +254,41 @@ async function session(theme, width, flow) {
 				await shot("10-menu");
 				await closeSheet();
 			});
+			// Unpairing and revoking ask first, in the app's own sheet: Cancel (focused) goes back where you were.
+			await step("confirm in the app", async () => {
+				const sheet = () =>
+					page.evaluate(() => ({
+						title: document.querySelector("#sheetTitle")?.textContent ?? "",
+						focused: document.activeElement?.textContent ?? "",
+						action: document.querySelector(".sheet-panel .btn.danger")?.textContent ?? "",
+						paired: !document.querySelector("#composer").hidden,
+						rows: [...document.querySelectorAll(".sheet-panel .row")].map((r) => r.querySelector(".grow")?.innerText.replace(/\n+/g, " | ") ?? ""),
+					}));
+				await tap("#menuBtn");
+				await tap(".sheet-panel .row", "Unpair this device");
+				const unpair = await sheet();
+				await shot("10c-unpair-asks");
+				await tap(".sheet-panel .btn", "Cancel");
+				const back = await sheet();
+				await tap(".sheet-panel .row", "Manage devices");
+				await sleep(400);
+				const devices = await sheet();
+				await shot("10d-devices");
+				await tap(".sheet-panel .row", "yesterday");
+				const revoke = await sheet();
+				await shot("10e-revoke-asks");
+				await tap(".sheet-panel .btn", "Cancel");
+				const after = await sheet();
+				await closeSheet();
+				const out = { unpair, back: back.title, devices: devices.rows, revoke, after: after.title };
+				report.checks[`${tag} unpair and revoke ask in the app`] = out;
+				if (
+					unpair.title !== "Unpair this device?" || unpair.focused !== "Cancel" || !/Unpair/.test(unpair.action) || !unpair.paired ||
+					back.title !== "pi mobile" || devices.rows.length !== 2 || !devices.rows.every((r) => /Paired (today|yesterday)/.test(r) && /Last seen/.test(r)) ||
+					!/^Revoke /.test(revoke.title) || revoke.focused !== "Cancel" || !/Revoke/.test(revoke.action) || after.title !== "Devices"
+				)
+					throw new Error(`confirm in the app: ${JSON.stringify(out)}`);
+			});
 			await step("models", async () => {
 				// Below 300 px the header has no model chip; the menu's Model row opens the same sheet.
 				if (width <= 300) {

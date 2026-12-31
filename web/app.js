@@ -1495,6 +1495,44 @@
 		if (count) s.appendChild(el("span", "count", `· ${count}`));
 		parent.appendChild(s);
 	}
+	/**
+	 * Asks before something that can't be undone, in the app's own sheet rather than the browser's dialog: what will
+	 * happen, then Cancel (focused, back to where you came from) and the red action, which names itself.
+	 */
+	function confirmSheet({ title, subtitle, notes = [], action, lead = "logout", run, back }) {
+		openSheet(
+			(body) => {
+				for (const n of notes) body.appendChild(el("p", "note", n));
+				const cancel = el("button", "btn", "Cancel");
+				cancel.onclick = () => (back ? back() : closeSheet());
+				const go = el("button", "btn danger");
+				go.append(icon(lead), action);
+				go.onclick = async () => {
+					go.disabled = cancel.disabled = true;
+					try {
+						await run();
+					} finally {
+						go.disabled = cancel.disabled = false;
+					}
+				};
+				body.append(cancel, go);
+			},
+			{ title, subtitle },
+		);
+	}
+
+	/** A moment in a list line: "today 14:02", "yesterday 09:30", "12 Dec 14:02", "12 Dec 2025". */
+	function when(ms) {
+		const t = new Date(ms);
+		const day = (d) => d.toDateString();
+		const time = t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+		const now = new Date();
+		if (day(t) === day(now)) return `today ${time}`;
+		if (day(t) === day(new Date(now.getTime() - 86_400_000))) return `yesterday ${time}`;
+		if (t.getFullYear() === now.getFullYear()) return `${t.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
+		return t.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+	}
+
 	/** A list row: leading icon, title, optional subtitle, trailing element. */
 	function row(g, { lead, title, sub, extra, trail, cls = "", onclick, label }) {
 		const r = el("button", `row ${cls}`.trim());
@@ -1778,12 +1816,27 @@
 			add("Manage devices", devicesSheet, "", "phone");
 			add(
 				"Unpair this device",
-				async () => {
-					closeSheet();
-					try {
-						await rpc("revoke", { ids: [S.device.d] });
-					} catch {}
-					unpaired("You unpaired this device");
+				() => {
+					const host = S.device?.host || "your computer";
+					confirmSheet({
+						title: "Unpair this device?",
+						subtitle: host,
+						notes: [
+							several()
+								? `${host} forgets this phone at once, and this phone forgets all ${fleet.machines.length} computers.`
+								: `${host} forgets this phone at once.`,
+							"To use pi here again, run /remote on your computer and scan the code.",
+						],
+						action: "Unpair",
+						run: async () => {
+							closeSheet();
+							try {
+								await rpc("revoke", { ids: [S.device.d] });
+							} catch {}
+							unpaired("You unpaired this device");
+						},
+						back: menuSheet,
+					});
 				},
 				"danger",
 				"logout",
@@ -1831,22 +1884,41 @@
 			openSheet(
 				(body) => {
 					const g = group(body);
+					const host = S.device?.host || "your computer";
 					for (const d of list) {
-						const seen = d.lastSeenAt ? new Date(d.lastSeenAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "never";
+						const me = d.id === S.device.d;
+						// Two phones of the same kind share a name; when each was paired tells them apart.
+						const paired = d.createdAt ? `Paired ${when(d.createdAt)}` : "";
+						const seen = d.lastSeenAt ? `Last seen ${when(d.lastSeenAt)}` : "Never seen";
 						const trail = el("span", "ask", "Revoke");
 						trail.style.color = "var(--err)";
 						row(g, {
 							lead: "phone",
-							title: `${d.name}${d.id === S.device.d ? " · this device" : ""}`,
-							sub: `Last seen ${seen}`,
+							title: `${d.name}${me ? " · this device" : ""}`,
+							sub: paired || seen,
+							extra: paired ? el("span", "last", seen) : undefined,
 							trail,
-							label: `Revoke ${d.name}`,
-							onclick: async () => {
-								if (!confirm(`Revoke ${d.name}? It loses access immediately.`)) return;
-								await rpc("revoke", { ids: [d.id] }).catch((e) => toast(e.message, "error"));
-								if (d.id === S.device.d) return unpaired("You revoked this device");
-								devicesSheet();
-							},
+							label: `Revoke ${d.name}${me ? ", this device" : ""}, ${[paired, seen].filter(Boolean).join(", ").toLowerCase()}`,
+							onclick: () =>
+								confirmSheet({
+									title: `Revoke ${d.name}?`,
+									subtitle: [me ? "This device" : "", paired].filter(Boolean).join(" · "),
+									notes: me
+										? [`This phone loses access to ${host} at once.`, "To use pi here again, run /remote on your computer and scan the code."]
+										: [`It loses access to ${host} at once.`],
+									action: "Revoke",
+									run: async () => {
+										try {
+											await rpc("revoke", { ids: [d.id] });
+										} catch (e) {
+											return toast(e.message, "error");
+										}
+										if (me) return unpaired("You revoked this device");
+										toast(`${d.name} revoked`);
+										devicesSheet();
+									},
+									back: devicesSheet,
+								}),
 						});
 					}
 				},
@@ -2134,13 +2206,19 @@
 					const b = el("button", "btn");
 					b.append(icon("logout"), "Remove from this phone");
 					b.style.color = "var(--err)";
-					b.onclick = async () => {
-						if (!confirm(`Remove ${m.name}? Its sessions leave your list and it can't reach this phone any more.`)) return;
-						closeSheet();
-						await fleet.rpc(id, "revoke", { ids: [m.d] }).catch(() => {});
-						forgetMachine(id);
-						toast(`${m.name} removed`);
-					};
+					b.onclick = () =>
+						confirmSheet({
+							title: `Remove ${m.name}?`,
+							notes: ["Its sessions leave your list and it can't reach this phone any more."],
+							action: "Remove from this phone",
+							run: async () => {
+								closeSheet();
+								await fleet.rpc(id, "revoke", { ids: [m.d] }).catch(() => {});
+								forgetMachine(id);
+								toast(`${m.name} removed`);
+							},
+							back: () => machineSheet(id),
+						});
 					body.appendChild(b);
 				}
 			},
