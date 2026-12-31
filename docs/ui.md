@@ -133,7 +133,7 @@ The helpers are in `web/app.js`. `voice.js` gets them through `window.PiMobile`.
 | Component | Build with | Rules |
 |---|---|---|
 | Element / icon | `el(tag, cls, text)`, `icon(name)` | No `innerHTML` with data; text goes in as text |
-| Bottom sheet | `openSheet(build, { title, subtitle })`, `closeSheet()` | Focus moves to the first row or field on open and returns to the opener on close; Escape and the backdrop close it; titled sheets get `aria-labelledby`. One sheet at a time: opening another replaces its body |
+| Bottom sheet | `openSheet(build, { title, subtitle })`, `closeSheet()` | Focus moves to the first row or field on open and returns to the opener on close; Escape, the backdrop and pulling it down by its top close it (it follows the finger; a quarter of its height, at most 140 px, or a flick closes it, less springs back; not from a text field or a sideways move); titled sheets get `aria-labelledby`. One sheet at a time: opening another replaces its body |
 | Grouped list | `section(body, text, count)`, `group(body)`, `row(g, { lead, title, sub, extra, trail, cls, onclick, label })` | Rows are buttons, 52 px tall, separated by an inset hairline. Selection is `aria-pressed` plus a trailing `check` icon (hidden when false). `.row.current` marks where you are; `.row.danger` is a destructive action |
 | Two-way choice | `.seg` with `button[aria-pressed]`; `.seg.wide` in sheets | Exactly two or three short options; the selected one uses `--seg-on` + `--shadow-1` |
 | Several choices | `.chips` | A short set of equal options, e.g. thinking levels |
@@ -204,7 +204,7 @@ npm run shots -- --only voice --theme dark --width 390 --out /tmp/s
 ```
 
 `shots` (`test/ui/shots.mjs`) uses `puppeteer-core` with the local Chrome; set `CHROME=/path` if it is not in the usual place. It covers six flows:
-- **app:** pairing, sessions, transcript, open tools, working, confirm and select questions, menu, models, new session, slash commands, and focus rings, including inside a sheet;
+- **app:** pairing, sessions, transcript, open tools, working, confirm and select questions, menu, models, new session, pulling a sheet down (a short pull springs back), slash commands, and focus rings, including inside a sheet;
 - **voice:** dictation, every voice-mode state, mute, the settings sheet, push to talk with a real held press;
 - **draft:** a long dictation forming into a draft with the real drafting engine and a scripted recogniser and models (`window.PiDraftDebug` shortens the chunks; the microphone is a buzz made in the page): forming, a change glowing, the 9-minute warning, the check, dictating a change, the change (struck through), the same without motion (margin marks), editing as text, sent, kept as text, and lost by the computer while forming (`lose` on the fixture's stdin): the sheet says so, then ✓ makes the whole recording a dictation;
 - **picker:** the voice picker from the menu and from voice mode;

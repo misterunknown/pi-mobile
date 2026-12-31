@@ -1478,6 +1478,75 @@
 		const first = head?.unprompted ? $("sheetTitle") : panel.querySelector(".row, .btn, input, button:not(.sheet-close)") || panel.querySelector("button");
 		first?.focus({ preventScroll: true });
 	}
+	/**
+	 * Pull the sheet down to close it, as its grip suggests: from its top (content scrolled up) it follows the
+	 * finger, and goes once pulled a quarter of its height (at most 140 px) or flicked; otherwise it springs back.
+	 * Not from a text field, and not when the finger moves sideways (a code block, a row of chips).
+	 */
+	function swipeSheetDown() {
+		const sheet = $("sheet");
+		const panel = sheet.querySelector(".sheet-panel");
+		const backdrop = sheet.querySelector(".sheet-backdrop");
+		let drag = null;
+		const place = (dy) => {
+			panel.style.transform = dy ? `translateY(${dy}px)` : "";
+			backdrop.style.opacity = dy ? String(Math.max(0, 1 - dy / panel.offsetHeight)) : "";
+		};
+		const reset = () => {
+			panel.style.transition = backdrop.style.transition = "";
+			place(0);
+		};
+		panel.addEventListener(
+			"touchstart",
+			(e) => {
+				const t = e.touches[0];
+				drag = e.touches.length === 1 && !e.target.closest("input, textarea, select, [contenteditable]") ? { x: t.clientX, y: t.clientY, t: e.timeStamp, dy: 0, on: false } : null;
+			},
+			{ passive: true },
+		);
+		panel.addEventListener(
+			"touchmove",
+			(e) => {
+				if (!drag) return;
+				const t = e.touches[0];
+				const dx = t.clientX - drag.x;
+				const dy = t.clientY - drag.y;
+				if (!drag.on) {
+					if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) return void (drag = null);
+					if (dy < 8) return;
+					if (panel.scrollTop > 0) return void (drag = null); // scrolling the content back up first
+					drag.on = true;
+					panel.style.transition = backdrop.style.transition = "none";
+				}
+				drag.dy = Math.max(0, dy);
+				drag.v = drag.dy / Math.max(1, e.timeStamp - drag.t);
+				place(drag.dy);
+			},
+			{ passive: true },
+		);
+		const release = () => {
+			const d = drag;
+			drag = null;
+			if (!d?.on) return;
+			const go = d.dy > Math.min(140, panel.offsetHeight / 4) || (d.dy > 40 && d.v > 0.6);
+			const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+			if (still) {
+				reset();
+				if (go) closeSheet();
+				return;
+			}
+			panel.style.transition = "transform .2s var(--ease)";
+			backdrop.style.transition = "opacity .2s var(--ease)";
+			if (!go) return place(0);
+			place(panel.offsetHeight);
+			setTimeout(() => {
+				closeSheet();
+				reset();
+			}, 200);
+		};
+		panel.addEventListener("touchend", release);
+		panel.addEventListener("touchcancel", release);
+	}
 	function closeSheet() {
 		if ($("sheet").hidden) return;
 		endSheet();
@@ -2513,6 +2582,7 @@
 		$("sheet").addEventListener("click", (e) => {
 			if (e.target.hasAttribute("data-close")) closeSheet();
 		});
+		swipeSheetDown();
 		$("sendBtn").onclick = send;
 		$("stopBtn").onclick = async () => {
 			try {

@@ -271,6 +271,31 @@ async function session(theme, width, flow) {
 				await shot("12-new-session");
 				await closeSheet();
 			});
+			// Pulling a sheet down by its top closes it; a short pull springs back.
+			await step("swipe down", async () => {
+				const state = () => page.evaluate(() => ({ sheet: !document.querySelector("#sheet").hidden, moved: document.querySelector(".sheet-panel").style.transform }));
+				const pull = async (dy, ms) => {
+					const box = await (await page.$(".sheet-panel")).boundingBox();
+					const x = box.x + box.width / 2;
+					const y = box.y + 40;
+					await page.touchscreen.touchStart(x, y);
+					const steps = 8;
+					for (let i = 1; i <= steps; i++) {
+						await page.touchscreen.touchMove(x, y + (dy * i) / steps);
+						await sleep(ms / steps);
+					}
+					await page.touchscreen.touchEnd();
+					await sleep(450);
+				};
+				await tap("#sessionBtn");
+				await pull(36, 400);
+				const short = await state();
+				await pull(320, 160);
+				const long = await state();
+				const out = { short, long };
+				report.checks[`${tag} pull a sheet down to close it`] = out;
+				if (!short.sheet || short.moved !== "" || long.sheet) throw new Error(`swipe down: ${JSON.stringify(out)}`);
+			});
 			await step("slash", async () => {
 				await page.type("#input", "/");
 				await sleep(400);
