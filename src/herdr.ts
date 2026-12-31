@@ -80,19 +80,33 @@ export interface SpawnRequest {
 	spawnId: string;
 }
 
-/**
- * Opens a tab in the herdr workspace already working in `cwd` (or a new workspace there) and
- * starts pi in it, shared with the phone, optionally with a first prompt.
- */
-export async function spawnPi(req: SpawnRequest, call: typeof herdrCall = herdrCall): Promise<{ name: string; paneId: string }> {
-	const cwd = req.cwd.replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
+/** The folder a new session starts in: absolute (or ~), and there on this machine. */
+export function startFolder(raw: string): string {
+	const cwd = raw.replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
 	if (!isAbsolute(cwd)) throw new Error("choose an absolute folder");
 	let isDir = false;
 	try {
 		isDir = statSync(cwd).isDirectory();
 	} catch {}
 	if (!isDir) throw new Error(`${cwd} is not a folder on this machine`);
+	return cwd;
+}
 
+/** pi's arguments for a session started from the phone: shared, optionally with a first prompt. */
+export function piArgs(rawPrompt?: string): string[] {
+	// A leading dash would be read as a pi flag.
+	const raw = rawPrompt?.trim();
+	const prompt = raw?.startsWith("-") ? ` ${raw}` : raw;
+	// The prompt goes before --remote: pi lets a boolean extension flag swallow the next argument.
+	return [...extensionArgs(), ...(prompt ? [prompt] : []), "--remote"];
+}
+
+/**
+ * Opens a tab in the herdr workspace already working in `cwd` (or a new workspace there) and
+ * starts pi in it, shared with the phone, optionally with a first prompt.
+ */
+export async function spawnPi(req: SpawnRequest, call: typeof herdrCall = herdrCall): Promise<{ name: string; paneId: string }> {
+	const cwd = startFolder(req.cwd);
 	const env = { PI_MOBILE_SPAWN: req.spawnId };
 	const label = basename(cwd) || cwd;
 	const panes = (await call<{ panes: { cwd?: string | null; workspace_id: string }[] }>("pane.list", {})).panes ?? [];
@@ -102,16 +116,6 @@ export async function spawnPi(req: SpawnRequest, call: typeof herdrCall = herdrC
 		: await call<{ root_pane: { pane_id: string } }>("workspace.create", { cwd, env, label, focus: false });
 	const paneId = created.root_pane.pane_id;
 	const name = `${label}-${randomId(3).toLowerCase().replace(/[^a-z0-9]/g, "x")}`;
-	// A leading dash would be read as a pi flag.
-	const raw = req.prompt?.trim();
-	const prompt = raw?.startsWith("-") ? ` ${raw}` : raw;
-	await call("agent.start", {
-		name,
-		kind: "pi",
-		pane_id: paneId,
-		// The prompt goes before --remote: pi lets a boolean extension flag swallow the next argument.
-		args: [...extensionArgs(), ...(prompt ? [prompt] : []), "--remote"],
-		timeout_ms: 60_000,
-	});
+	await call("agent.start", { name, kind: "pi", pane_id: paneId, args: piArgs(req.prompt), timeout_ms: 60_000 });
 	return { name, paneId };
 }

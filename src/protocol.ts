@@ -25,7 +25,9 @@ export interface AgentInfo {
 	last?: string;
 	/** This pi runs inside herdr, so it can start new sessions for the phone. */
 	herdr?: boolean;
-	/** Set on a session the phone asked herdr to start, so the phone can open it. */
+	/** Outside herdr with tmux installed: it starts new sessions for the phone in a tmux window. */
+	tmux?: boolean;
+	/** Set on a session the phone asked to start (herdr or tmux), so the phone can open it. */
 	spawn?: string;
 	/** When the current run started (ms epoch), for "Working · 0:42". */
 	since?: number;

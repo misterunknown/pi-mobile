@@ -382,7 +382,7 @@
 		window.PiVoice?.onEvent(ev);
 		if (ev.type === "info") {
 			S.agents.set(agent, ev.info);
-			// A session this phone asked herdr to start has arrived: open it.
+			// A session this phone asked to start (herdr or tmux) has arrived: open it.
 			if (S.spawning && ev.info.spawn === S.spawning) {
 				S.spawning = null;
 				openAgent(agent);
@@ -1558,7 +1558,7 @@
 					const g = group(body);
 					for (const m of away) row(g, { lead: el("span", "lead dot gone"), title: m.name || "Computer", sub: awayLine(m), cls: "plain", onclick: () => machineSheet(m.id) });
 				}
-				if (all.some((a) => a.herdr)) {
+				if (all.some((a) => a.herdr || a.tmux)) {
 					const add = el("button", "btn");
 					add.append(icon("plus"), "New session");
 					add.onclick = () => newSessionSheet();
@@ -1569,11 +1569,15 @@
 		);
 	}
 
-	/** Starts pi in a herdr tab on a computer: pick it (if several run herdr), a folder, and maybe a first prompt. */
+	/**
+	 * Starts pi in a herdr tab or a tmux window on a computer: pick it (if several can), a folder, and
+	 * maybe a first prompt.
+	 */
 	function newSessionSheet(machineId) {
-		// One session per computer that runs herdr carries the request there.
+		// One session per computer that can start sessions carries the request there; herdr's first.
 		const starters = new Map();
-		for (const a of S.agents.values()) if (a.herdr && !starters.has(fleet.machineOf(a.agent))) starters.set(fleet.machineOf(a.agent), a.agent);
+		for (const a of [...S.agents.values()].sort((x, y) => Number(!!y.herdr) - Number(!!x.herdr)))
+			if ((a.herdr || a.tmux) && !starters.has(fleet.machineOf(a.agent))) starters.set(fleet.machineOf(a.agent), a.agent);
 		const target = machineId && starters.has(machineId) ? machineId : starters.has(fleet.machineOf(S.current)) ? fleet.machineOf(S.current) : [...starters.keys()][0];
 		const starter = starters.get(target);
 		const folders = [...new Set([...S.agents.values()].filter((a) => fleet.machineOf(a.agent) === target).map((a) => a.cwd))].sort();
@@ -1627,7 +1631,7 @@
 			const f2 = el("label", "field");
 			f2.append(el("span", "", "First prompt"), prompt);
 			body.append(f1, f2, go);
-		}, { title: "New session", subtitle: `Starts pi in a new herdr tab on ${where}` });
+		}, { title: "New session", subtitle: `Starts pi in a new ${S.agents.get(starter)?.herdr ? "herdr tab" : "tmux window"} on ${where}` });
 	}
 
 	async function modelSheet() {

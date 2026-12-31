@@ -121,6 +121,10 @@ If you run pi inside [herdr](https://herdr.dev), pi-mobile adds two things; outs
 - **herdr's sidebar shows pi's questions.** Any pi dialog marks the pane *blocked*, so herdr and your phone agree on who needs you.
 - **Start sessions from the phone.** Sessions → **New session**: pick a folder and an optional first prompt. herdr opens a tab there, starts pi, and the phone opens the new session.
 
+## tmux (optional)
+
+Outside herdr, with tmux installed, **New session** starts pi in a new tmux window (in the background, so nothing jumps on your screen): in your tmux session, or with several, in the one that runs the most pi processes (a tie goes to the one used last). With no tmux session it creates a detached one named `pi`, to attach to later (`tmux attach -t pi`). The window closes when pi quits.
+
 ## Several computers: a laptop and cloud boxes
 
 Every session on every computer, in one list on the phone, each labelled with its computer. A cloud box keeps working while your laptop sleeps, so it suits sessions you steer from the phone.

@@ -25,6 +25,7 @@ import {
 } from "./protocol.ts";
 import type { Config } from "./store.ts";
 import { inHerdr, spawnPi } from "./herdr.ts";
+import { hasTmux, spawnInTmux } from "./tmux.ts";
 import type { VoiceHost } from "pi-speech/host";
 import { countWord, describeActivity, firstSentences, speakable } from "pi-speech/speech";
 
@@ -205,6 +206,7 @@ export class Bridge {
 			queued: safe(() => ctx.hasPendingMessages()) ?? false,
 			last,
 			herdr: inHerdr() || undefined,
+			tmux: (!inHerdr() && hasTmux()) || undefined,
 			spawn: process.env.PI_MOBILE_SPAWN || undefined,
 			since: this.status === "working" && this.runStartedAt ? this.runStartedAt : undefined,
 		};
@@ -423,8 +425,12 @@ export class Bridge {
 			case "compact":
 				this.ctx.compact(p.instructions ? { customInstructions: String(p.instructions) } : undefined);
 				return { ok: true };
-			case "spawn":
-				return spawnPi({ cwd: String(p.cwd ?? ""), prompt: typeof p.prompt === "string" ? p.prompt : undefined, spawnId: String(p.spawnId ?? "") });
+			case "spawn": {
+				const req = { cwd: String(p.cwd ?? ""), prompt: typeof p.prompt === "string" ? p.prompt : undefined, spawnId: String(p.spawnId ?? "") };
+				if (inHerdr()) return spawnPi(req);
+				if (hasTmux()) return spawnInTmux(req);
+				throw new Error("starting sessions needs herdr or tmux on this computer");
+			}
 			case "commands":
 				return this.pi
 					.getCommands()
