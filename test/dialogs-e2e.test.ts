@@ -100,3 +100,10 @@ test("questions from another extension reach every phone; a phone's answer answe
 	await until(() => notes().includes("input=typed in the terminal"), 5000);
 	for (const p of phones) assert.equal((await p.waitFor((e) => e.type === "prompt_end" && e.id === i.prompt.id, 5000)).by, "terminal");
 });
+
+test("a phone ends the session: pi quits as /quit does and the session leaves every phone", async () => {
+	const exited = new Promise<number | null>((r) => pi.once("exit", (code) => r(code)));
+	assert.deepEqual(await phones[0].rpc("agent", { agent, m: "shutdown", p: {} }), { ok: true, aborted: false });
+	assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r("still running"), 10_000).unref())]), 0);
+	for (const p of phones) await p.waitFor((e) => e.type === "gone", 5000);
+});

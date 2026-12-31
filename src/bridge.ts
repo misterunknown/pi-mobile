@@ -7,7 +7,7 @@ import { randomId } from "./crypto.ts";
 import { actionKey, Once } from "./once.ts";
 
 /** Phone requests that change the session: run at most once per idempotency key. */
-const ACTIONS = new Set(["send", "answer", "abort", "setModel", "setThinking", "compact", "spawn"]);
+const ACTIONS = new Set(["send", "answer", "abort", "setModel", "setThinking", "compact", "spawn", "shutdown"]);
 import { HubLink, type LinkState } from "./link.ts";
 import {
 	type AgentEvent,
@@ -404,6 +404,8 @@ export class Bridge {
 			case "abort":
 				this.ctx.abort();
 				return { ok: true };
+			case "shutdown":
+				return this.shutdown(p.abort === true, device?.name ?? "remote");
 			case "answer":
 				return this.answer(String(p.id), p.value);
 			case "models":
@@ -549,6 +551,19 @@ export class Bridge {
 		this.pi.sendUserMessage(content, { deliverAs, expandPromptTemplates: true });
 		this.pushInfo();
 		return { ok: true, delivered: deliverAs };
+	}
+
+	/**
+	 * Ends this pi as /quit does (the session file stays; /resume opens it again). While pi works it only
+	 * goes ahead with `abort`, stopping the run first: pi then quits as soon as it is idle.
+	 */
+	private shutdown(abort: boolean, from: string): { ok: true; aborted: boolean } {
+		const busy = !this.ctx.isIdle();
+		if (busy && !abort) throw new Error("pi is working. Stop it first, or end the session anyway.");
+		originalNotify(this.ctx)?.(`From ${from}: ending this session`, "info");
+		if (busy) this.ctx.abort();
+		this.ctx.shutdown();
+		return { ok: true, aborted: busy };
 	}
 
 	private models() {

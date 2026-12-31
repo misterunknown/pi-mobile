@@ -221,6 +221,12 @@ function link(f: Fake, cfg: typeof config | typeof boxConfig, secret: string): v
 				return { name: nf.info.name, paneId: `p${n}` };
 			}
 			if (m === "commands") return [{ name: "review", description: "Review the current diff" }, { name: "compact", description: "Compact the conversation context" }];
+			// "End session" in the menu: the session leaves the list, as a real pi that quits.
+			if (m === "shutdown") {
+				console.log(`shutdown ${f.info.agent}${p.abort ? " (stopped first)" : ""}`);
+				setTimeout(() => f.link?.stop(), 200);
+				return { ok: true, aborted: p.abort === true };
+			}
 			if (m === "answer") {
 				prompts.set(f.info.agent, (prompts.get(f.info.agent) ?? []).filter((x) => x.id !== p.id));
 				emit(f, { type: "prompt_end", id: p.id, by: "remote" });

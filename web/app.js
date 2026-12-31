@@ -399,8 +399,10 @@
 		if (ev.type === "gone") {
 			S.agents.delete(agent);
 			S.prompts.delete(agent);
+			const ended = ending.delete(agent);
+			if (ended && agent !== S.current) toast("Session ended");
 			if (agent === S.current) {
-				toast("That pi session stopped sharing", "warning");
+				toast(ended ? "Session ended" : "That pi session stopped sharing", ended ? "info" : "warning");
 				S.current = pickAgent();
 				loadCurrent();
 			}
@@ -1715,6 +1717,7 @@
 				"",
 				"refresh",
 			);
+			if (S.current) add("End session", endSessionSheet, "danger", "logout", "Quit pi on your computer; /resume opens it again");
 			section(body, "Notifications");
 			if (window.PiNative) {
 				// The app's own notifications (APNs, native/ios/BRIDGE.md `push.*`): the permission is asked on this tap.
@@ -1792,6 +1795,48 @@
 			note.append(icon("lock"), "End-to-end encrypted");
 			body.appendChild(note);
 		}, { title: "pi mobile", subtitle: several() ? `Connected to ${fleet.machines.length} computers` : `Connected to ${S.device?.host || "your computer"}` });
+	}
+
+	/** Sessions ended from this phone: their "gone" says so instead of "stopped sharing". */
+	const ending = new Set();
+
+	/** Ends the session on screen as /quit does in its terminal; while pi works, stopping it first. */
+	function endSessionSheet() {
+		const agent = S.current;
+		const info = S.agents.get(agent);
+		if (!info) return;
+		const working = info.status === "working";
+		openSheet(
+			(body) => {
+				body.appendChild(
+					el(
+						"p",
+						"note",
+						working
+							? "pi is working. Ending it stops what it is doing now, then quits pi on your computer. The conversation is saved: /resume opens it again."
+							: "pi quits on your computer. The conversation is saved: /resume opens it again.",
+					),
+				);
+				const cancel = el("button", "btn", "Cancel");
+				cancel.onclick = closeSheet;
+				const end = el("button", "btn danger");
+				end.append(icon("logout"), working ? "Stop and end session" : "End session");
+				end.onclick = async () => {
+					end.disabled = true;
+					try {
+						await call("shutdown", { abort: working }, agent);
+						ending.add(agent);
+						closeSheet();
+						toast(`Ending ${info.name}…`);
+					} catch (e) {
+						end.disabled = false;
+						toast(e.message, "error");
+					}
+				};
+				body.append(cancel, end);
+			},
+			{ title: "End this session?", subtitle: several() ? `${info.name} on ${machineName(agent)}` : info.name },
+		);
 	}
 
 	async function pairSheet() {

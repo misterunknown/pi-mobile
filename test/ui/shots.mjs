@@ -254,6 +254,12 @@ async function session(theme, width, flow) {
 				await shot("10-menu");
 				await closeSheet();
 			});
+			await step("end-session", async () => {
+				await tap("#menuBtn");
+				await tap(".sheet-panel .row", "End session");
+				await shot("10b-end-session");
+				await closeSheet();
+			});
 			await step("models", async () => {
 				// Below 300 px the header has no model chip; the menu's Model row opens the same sheet.
 				if (width <= 300) {

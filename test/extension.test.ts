@@ -70,6 +70,7 @@ function host() {
 		getContextUsage: () => ({ tokens: 1000, contextWindow: 200000, percent: 0.5 }),
 		abort: () => sent.push({ abort: true }),
 		compact: (o: any) => sent.push({ compact: o ?? {} }),
+		shutdown: () => sent.push({ shutdown: true }),
 	};
 	const pi: any = {
 		on: (name: string, fn: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), fn]),
@@ -344,4 +345,17 @@ test("terminal notifications are mirrored to the phone", async () => {
 	h.ctx.ui.notify("Build finished", "warning");
 	const n = await phone.waitFor((e) => e.type === "notice");
 	assert.deepEqual([n.text, n.level], ["Build finished", "warning"]);
+});
+
+test("the phone ends the session: right away when idle; while pi works only when told to stop it first", async () => {
+	h.setIdle(false);
+	const before = h.sent.length;
+	await assert.rejects(call("shutdown"), /pi is working/);
+	assert.equal(h.sent.length, before, "nothing stopped, nothing ended");
+	assert.deepEqual(await call("shutdown", { abort: true }), { ok: true, aborted: true });
+	assert.deepEqual(h.sent.slice(before), [{ abort: true }, { shutdown: true }], "stops the run, then quits");
+	h.setIdle(true);
+	assert.deepEqual(await call("shutdown"), { ok: true, aborted: false });
+	assert.deepEqual(h.sent.at(-1), { shutdown: true });
+	assert.match(h.notes.at(-1)!, /From test phone: ending this session/);
 });
