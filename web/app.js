@@ -982,7 +982,39 @@
 		const div = el("div", "md");
 		div.innerHTML = md(String(text || ""));
 		for (const p of div.querySelectorAll("pre, table")) p.tabIndex = 0;
+		if (navigator.clipboard?.writeText) for (const pre of div.querySelectorAll("pre")) copyable(pre);
 		return div;
+	}
+	/**
+	 * A code block gets a copy button in its top corner, in a wrapper so it stays put while the code scrolls sideways.
+	 * A tap copies the code; the icon turns into a green tick for a moment.
+	 */
+	function copyable(pre) {
+		const box = el("div", "code-box");
+		pre.replaceWith(box);
+		const b = el("button", "copy-btn");
+		b.type = "button";
+		const face = el("span", "copy-face");
+		const show = (done) => {
+			face.replaceChildren(icon(done ? "check" : "copy", "sm"));
+			b.classList.toggle("done", done);
+			b.setAttribute("aria-label", done ? "Copied" : "Copy code");
+		};
+		show(false);
+		b.appendChild(face);
+		let back = 0;
+		b.onclick = async (e) => {
+			e.stopPropagation();
+			try {
+				await navigator.clipboard.writeText(pre.textContent);
+			} catch (err) {
+				return toast(`Couldn't copy: ${err.message}`, "error");
+			}
+			show(true);
+			clearTimeout(back);
+			back = setTimeout(() => show(false), 1500);
+		};
+		box.append(pre, b);
 	}
 	function inline(s) {
 		const codes = [];

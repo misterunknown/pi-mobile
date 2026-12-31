@@ -307,6 +307,13 @@ details.msg.custom > .md { padding: 0 12px 10px; overflow-wrap: anywhere; }
 .md code { font-family: var(--mono); font-size: .86em; background: var(--code-bg); border: 1px solid var(--border); padding: 1px 5px; border-radius: 6px; }
 .md pre, pre.out { font-family: var(--mono); font-size: 13px; line-height: 1.5; background: var(--code-bg); border: 1px solid var(--border); padding: 12px 14px; border-radius: var(--r-m); overflow-x: auto; margin: 0 0 10px; white-space: pre; tab-size: 4; }
 .md pre code { background: none; border: 0; padding: 0; font-size: inherit; }
+/* A code block's copy button: a 44 px target in its top corner, a small tile inside; the code keeps clear of it. */
+.md .code-box { position: relative; margin: 0 0 10px; }
+.md .code-box > pre { margin: 0; padding-right: 46px; }
+.copy-btn { position: absolute; top: 0; right: 0; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; color: var(--text-2); border-radius: var(--r-m); }
+.copy-face { width: 30px; height: 30px; border-radius: var(--r-s); background: var(--surface); border: 1px solid var(--border); display: inline-flex; align-items: center; justify-content: center; }
+.copy-btn.done { color: var(--ok); }
+.copy-btn:focus-visible { outline-offset: -4px; }
 .md a { color: var(--accent-ink); text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .md strong { font-weight: 650; }
 .md table { border-collapse: separate; border-spacing: 0; font-size: 14px; margin: 0 0 10px; display: block; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-m); width: max-content; max-width: 100%; }

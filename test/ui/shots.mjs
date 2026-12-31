@@ -214,6 +214,22 @@ async function session(theme, width, flow) {
 				await sleep(500);
 				await shot("04-transcript");
 			});
+			// A code block's copy button copies the code and says so for a moment.
+			await step("copy code", async () => {
+				await browser.defaultBrowserContext().overridePermissions(new URL(link).origin, ["clipboard-read", "clipboard-write", "clipboard-sanitized-write"]);
+				await page.evaluate(() => document.querySelector("#transcript .code-box").scrollIntoView({ block: "center" }));
+				const btn = await page.$("#transcript .code-box .copy-btn");
+				const hit = await btn.boundingBox();
+				await tap("#transcript .code-box .copy-btn");
+				const after = await page.evaluate(async () => ({ label: document.querySelector("#transcript .copy-btn").getAttribute("aria-label"), copied: await navigator.clipboard.readText() }));
+				await shot("04b-code-copied");
+				await sleep(1700);
+				const later = await page.evaluate(() => document.querySelector("#transcript .copy-btn").getAttribute("aria-label"));
+				const out = { target: [Math.round(hit.width), Math.round(hit.height)], ...after, later };
+				report.checks[`${tag} copy a code block`] = out;
+				if (out.target[0] < 44 || out.target[1] < 44 || after.label !== "Copied" || after.copied !== "def add(a, b):\n    return a + b" || later !== "Copy code")
+					throw new Error(`copy code: ${JSON.stringify(out)}`);
+			});
 			await page.evaluate(() => {
 				for (const d of document.querySelectorAll("#transcript details.tool")) d.open = true;
 				document.querySelector("#scroller").scrollTop = 0;

@@ -143,7 +143,7 @@ The helpers are in `web/app.js`. `voice.js` gets them through `window.PiMobile`.
 | Status | `.dot.idle/.working/.waiting/.gone`, `.badge`, `.session-sub.waiting/.working` | Always next to words |
 | Banners | `.attention` (another session asks), `.banner` (connection), `.onboard` (one-time offer) | Under the header, one line, the whole bar is the target |
 | Tool step | `details.tool` > `summary` (`.ticon` · `.tname` · `.ttitle` · `.tstate`) | One quiet row; output on tap; failures open by themselves |
-| Text | `.md` (markdown), `.msg.user`, `.err-line`, `details.thinking` | Assistant text flush on the page; tables and code scroll sideways inside themselves |
+| Text | `.md` (markdown), `.msg.user`, `.err-line`, `details.thinking` | Assistant text flush on the page; tables and code scroll sideways inside themselves. A code block sits in a `.code-box` with a copy button in its top corner (`.copy-btn`, a 44 px target around a 30 px `.copy-face` tile; the code keeps 46 px clear of it); a tap copies the code and the icon turns into a green tick for 1.5 s (`aria-label` "Copied"). Only where the browser lets the page write the clipboard |
 | Extension message | `.msg.custom` (`customNode` in `app.js`): a `details` card when the text is longer than one short line | Collapsed like pi's terminal shows it: the source (`.tag`, with a chevron) and the start of the text as plain words, two lines at most (`.preview`); the whole card is the 44 px tap target and opens the rendered Markdown. One short line stays a plain card |
 | Feedback | `toast(text, "info"|"warning"|"error")`, `.note`, `.sheet .sub-note` | Prefer an inline line next to the cause; a toast for things that happened elsewhere; errors use `role="alert"` |
 | Fields | `.field` (label span + input/textarea) | Label above, 48 px, 16 px text, focus turns the border accent |
@@ -204,7 +204,7 @@ npm run shots -- --only voice --theme dark --width 390 --out /tmp/s
 ```
 
 `shots` (`test/ui/shots.mjs`) uses `puppeteer-core` with the local Chrome; set `CHROME=/path` if it is not in the usual place. It covers six flows:
-- **app:** pairing, sessions, transcript, open tools, working, confirm and select questions, menu, models, new session, slash commands, and focus rings, including inside a sheet;
+- **app:** pairing, sessions, transcript, copying a code block, open tools, working, confirm and select questions, menu, models, new session, slash commands, and focus rings, including inside a sheet;
 - **voice:** dictation, every voice-mode state, mute, the settings sheet, push to talk with a real held press;
 - **draft:** a long dictation forming into a draft with the real drafting engine and a scripted recogniser and models (`window.PiDraftDebug` shortens the chunks; the microphone is a buzz made in the page): forming, a change glowing, the 9-minute warning, the check, dictating a change, the change (struck through), the same without motion (margin marks), editing as text, sent, kept as text, and lost by the computer while forming (`lose` on the fixture's stdin): the sheet says so, then ✓ makes the whole recording a dictation;
 - **picker:** the voice picker from the menu and from voice mode;
