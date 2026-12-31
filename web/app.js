@@ -1739,22 +1739,10 @@
 					}
 				}, "", "compact", "Summarise older messages to free context");
 			}
-			add(
-				"Reload transcript",
-				() => {
-					closeSheet();
-					loadCurrent();
-				},
-				"",
-				"refresh",
-				"Fetch the conversation again",
-			);
-			if (info?.reload) add("Reload pi", () => reloadSession(S.current), "", "refresh", info.reload === "pending" ? "When pi finishes this run" : "This session, as /reload does");
-			const mid = S.current ? fleet.machineOf(S.current) : fleet.primary()?.id;
-			if (mid && S.hubs.get(mid)?.features.includes("reload")) {
-				const m = fleet.get(mid);
-				add("Reload every session", () => reloadAll(mid), "", "refresh", `Every pi on ${m?.name || "this computer"}${m?.primary ? ", then this app" : ""}`);
-			}
+			// The reloads share one row; it opens them side by side, unless the transcript is the only one.
+			const reloads = reloadRows();
+			if (reloads.length === 1) add(...reloads[0]);
+			else add("Reload", reloadSheet, "", "refresh", reloadSummary(reloads));
 			section(body, "Notifications");
 			if (window.PiNative) {
 				// The app's own notifications (APNs, native/ios/BRIDGE.md `push.*`): the permission is asked on this tap.
@@ -1832,6 +1820,46 @@
 			note.append(icon("lock"), "End-to-end encrypted");
 			body.appendChild(note);
 		}, { title: "pi mobile", subtitle: several() ? `Connected to ${fleet.machines.length} computers` : `Connected to ${S.device?.host || "your computer"}` });
+	}
+
+	/** What can be reloaded from here, as menu rows: [title, action, cls, icon, subtitle, what]. */
+	function reloadRows() {
+		const info = S.agents.get(S.current);
+		const rows = [
+			[
+				"Reload transcript",
+				() => {
+					closeSheet();
+					loadCurrent();
+				},
+				"",
+				"refresh",
+				"Fetch the conversation again",
+				"the transcript",
+			],
+		];
+		if (info?.reload) rows.push(["Reload pi", () => reloadSession(S.current), "", "refresh", info.reload === "pending" ? "When pi finishes this run" : "This session, as /reload does", "this pi"]);
+		const mid = S.current ? fleet.machineOf(S.current) : fleet.primary()?.id;
+		if (mid && S.hubs.get(mid)?.features.includes("reload")) {
+			const m = fleet.get(mid);
+			rows.push(["Reload every session", () => reloadAll(mid), "", "refresh", `Every pi on ${m?.name || "this computer"}${m?.primary ? ", then this app" : ""}`, "every session"]);
+		}
+		return rows;
+	}
+	/** "The transcript, this pi or every session". */
+	function reloadSummary(rows) {
+		const w = rows.map((r) => r[5]);
+		const text = w.length > 1 ? `${w.slice(0, -1).join(", ")} or ${w.at(-1)}` : w[0];
+		return text[0].toUpperCase() + text.slice(1);
+	}
+	function reloadSheet() {
+		openSheet(
+			(body) => {
+				const g = group(body);
+				for (const [title, onclick, cls, lead, sub] of reloadRows()) row(g, { lead, title, sub, cls, onclick });
+			},
+			{ title: "Reload", subtitle: S.agents.get(S.current)?.name },
+		);
 	}
 
 	// ── reload ─────────────────────────────────────────────────────────────────────

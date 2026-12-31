@@ -257,14 +257,21 @@ async function session(theme, width, flow) {
 			// Reload pi (this session, as /reload) reaches pi; Reload every session asks the computer.
 			await step("reload", async () => {
 				const toastText = () => page.evaluate(() => [...document.querySelectorAll(".toast")].map((t) => t.textContent).join(" | "));
+				// One menu row ("Reload") opens the three side by side.
+				const titles = () => page.evaluate(() => [...document.querySelectorAll(".sheet-panel .row")].map((r) => r.textContent));
 				await tap("#menuBtn");
-				const rows = await page.evaluate(() => [...document.querySelectorAll(".sheet-panel .row")].map((r) => r.textContent));
-				if (!rows.some((r) => r.includes("Reload pi")) || !rows.some((r) => r.includes("Reload every session") && r.includes("then this app")))
-					throw new Error(`menu rows: ${JSON.stringify(rows)}`);
+				const menu = await titles();
+				await tap(".sheet-panel .row", "Reload");
+				const rows = await titles();
+				await shot("10f-reload");
+				if (menu.filter((r) => /^Reload/.test(r)).length !== 1 || !menu.some((r) => r.includes("The transcript, this pi or every session")) ||
+					!rows.some((r) => r.includes("Reload transcript")) || !rows.some((r) => r.includes("Reload pi")) || !rows.some((r) => r.includes("Reload every session") && r.includes("then this app")))
+					throw new Error(`reload rows: ${JSON.stringify({ menu, rows })}`);
 				await tap(".sheet-panel .row", "Reload pi");
 				await sleep(300);
 				const one = { logged: /reload f-api/.test(buf), toast: await toastText() };
 				await tap("#menuBtn");
+				await tap(".sheet-panel .row", "Reload");
 				await tap(".sheet-panel .row", "Reload every session");
 				await sleep(300);
 				const all = { toast: await toastText() };
