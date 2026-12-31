@@ -1,6 +1,6 @@
 // A pretend deploy tool that asks for confirmation, to exercise answering pi's dialogs by voice.
 // pi -e ./src/index.ts -e ./test/e2e/deploy-ext.ts ; each answer is appended to $DEPLOY_LOG.
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import { defineTool, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { appendFileSync } from "node:fs";
 export default function (pi: ExtensionAPI) {
