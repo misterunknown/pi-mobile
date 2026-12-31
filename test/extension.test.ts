@@ -71,6 +71,14 @@ function host() {
 		abort: () => sent.push({ abort: true }),
 		compact: (o: any) => sent.push({ compact: o ?? {} }),
 	};
+	// pi's event bus between extensions (pi.events), as ask_user_question uses it.
+	const listeners = new Map<string, ((data: unknown) => void)[]>();
+	const events = {
+		on: (name: string, fn: (data: unknown) => void) => listeners.set(name, [...(listeners.get(name) ?? []), fn]),
+		emit: (name: string, data: unknown) => {
+			for (const fn of listeners.get(name) ?? []) fn(data);
+		},
+	};
 	const pi: any = {
 		on: (name: string, fn: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), fn]),
 		registerFlag: () => {},
@@ -85,6 +93,7 @@ function host() {
 		setModel: async (m: any) => sent.push({ model: m.id }) > 0,
 		getCommands: () => [{ name: "review", description: "Review code", source: "extension" }],
 		sendUserMessage: (content: any, options: any) => sent.push({ content, options }),
+		events,
 	};
 	remoteControl(pi);
 	const fire = async (name: string, event: any = {}) => {
@@ -92,7 +101,7 @@ function host() {
 		for (const fn of handlers.get(name) ?? []) results.push(await fn({ type: name, ...event }, ctx));
 		return results;
 	};
-	return { fire, ctx, sent, statuses, notes, localDialogs, thinking: () => thinking, setIdle: (v: boolean) => (idle = v) };
+	return { fire, ctx, sent, statuses, notes, localDialogs, events, thinking: () => thinking, setIdle: (v: boolean) => (idle = v) };
 }
 
 let h: ReturnType<typeof host>;
@@ -344,4 +353,86 @@ test("terminal notifications are mirrored to the phone", async () => {
 	h.ctx.ui.notify("Build finished", "warning");
 	const n = await phone.waitFor((e) => e.type === "notice");
 	assert.deepEqual([n.text, n.level], ["Build finished", "warning"]);
+});
+
+test("ask_user_question: the questionnaire reaches the phone; its answer goes back on pi's event bus", async () => {
+	// A stand-in for @juicesharp/rpiv-ask-user-question's event contract (its events.ts).
+	const received: any[] = [];
+	let verdict: (p: any) => any = () => ({ ok: true });
+	h.events.on("rpiv:ask-user:answer", (p: any) => {
+		received.push(p);
+		h.events.emit("rpiv:ask-user:answer-result", { ...verdict(p), requestId: p.requestId, toolCallId: p.toolCallId });
+	});
+	const questions = [
+		{ question: "Which layout?", header: "Layout", multiSelect: false, options: [{ label: "Grid", description: "Tiles", hasPreview: true }, { label: "List", description: "Rows", hasPreview: false }] },
+		{ question: "Which checks?", header: "Checks", multiSelect: true, options: [{ label: "Lint", description: "", hasPreview: false }, { label: "Tests", description: "All of them", hasPreview: false }] },
+	];
+	const args = { questions: [{ question: "Which layout?", options: [{ label: "Grid", preview: "+--+--+\r\n|  |  |" }, { label: "List" }] }, { question: "Which checks?" }] };
+	phone.events = [];
+	await h.fire("tool_execution_start", { toolCallId: "tc1", toolName: "ask_user_question", args });
+	h.events.emit("rpiv:ask-user:prompt", { toolCallId: "tc1", questions });
+	await h.fire("ui_prompt_start", { kind: "custom" });
+	const { prompt } = await phone.waitFor((e) => e.type === "prompt" && e.prompt.kind === "questionnaire");
+	assert.equal(prompt.title, "2 questions: Layout · Checks");
+	assert.equal(prompt.questions[0].options[0].preview, "+--+--+\n|  |  |", "preview from the tool call's arguments");
+	assert.equal(prompt.questions[0].options[1].preview, undefined);
+	assert.equal(prompt.questions[1].multiSelect, true);
+	await phone.waitFor((e) => e.type === "info" && e.info.status === "waiting");
+	assert.ok(!phone.events.some((e) => e.type === "notice" && /in the terminal/.test(e.text)), "no 'waiting in the terminal' for a mirrored questionnaire");
+	assert.deepEqual((await call("snapshot")).prompts.map((p: any) => p.id), [prompt.id]);
+
+	// Refused by the questionnaire: the error reaches the phone, the question stays open.
+	verdict = () => ({ ok: false, code: "invalid_answer", reason: 'question 1: needs optionIndexes or text' });
+	await assert.rejects(call("answer", { id: prompt.id, value: { answers: [{ questionIndex: 0, optionIndexes: [0] }] } }), /doesn't fit the questions: question 1/);
+	assert.equal((await call("snapshot")).prompts.length, 1);
+	await assert.rejects(call("answer", { id: prompt.id, value: "Grid" }), /expected answers/);
+	await assert.rejects(call("answer", { id: prompt.id, value: { answers: [{ questionIndex: 5 }] } }), /not one of the questions/);
+
+	// Accepted: only the answer's own fields go on the bus, under this questionnaire's tool call.
+	verdict = () => ({ ok: true });
+	received.length = 0;
+	const value = {
+		toolCallId: "someone-else",
+		answers: [
+			{ questionIndex: 0, optionIndexes: [0], text: "  ", extra: 1 },
+			{ questionIndex: 1, optionIndexes: [1, "x"], text: " also docs ", notes: "" },
+		],
+	};
+	assert.deepEqual(await call("answer", { id: prompt.id, value }), { ok: true });
+	assert.equal(received.length, 1);
+	const { requestId, ...sent } = received[0];
+	assert.equal(typeof requestId, "string");
+	assert.deepEqual(sent, {
+		answers: [
+			{ questionIndex: 0, optionIndexes: [0] },
+			{ questionIndex: 1, optionIndexes: [1], text: "also docs" },
+		],
+		toolCallId: "tc1",
+	});
+	assert.equal((await phone.waitFor((e) => e.type === "prompt_end" && e.id === prompt.id)).by, "remote");
+	// The questionnaire then stops waiting: nothing more for the phone.
+	h.events.emit("rpiv:ask-user:blocked", { active: false, toolCallId: "tc1" });
+	await h.fire("ui_prompt_end", { kind: "custom" });
+	await h.fire("tool_execution_end", { toolCallId: "tc1", isError: false });
+	assert.equal(phone.events.filter((e) => e.type === "prompt_end").length, 1);
+	await assert.rejects(call("answer", { id: prompt.id, value }), /already answered/);
+
+	// Answered in the terminal: its "no longer waiting" closes the phone's card. Declining is an answer too.
+	phone.events = [];
+	h.events.emit("rpiv:ask-user:prompt", { toolCallId: "tc2", questions: [questions[0]] });
+	const p2 = (await phone.waitFor((e) => e.type === "prompt" && e.prompt.kind === "questionnaire")).prompt;
+	assert.equal(p2.title, "Which layout?");
+	assert.equal(p2.questions[0].options[0].preview, undefined, "no arguments seen, no preview");
+	h.events.emit("rpiv:ask-user:blocked", { active: false, toolCallId: "tc2" });
+	assert.equal((await phone.waitFor((e) => e.type === "prompt_end" && e.id === p2.id)).by, "terminal");
+	h.events.emit("rpiv:ask-user:prompt", { toolCallId: "tc3", questions: [questions[0]] });
+	const p3 = (await phone.waitFor((e) => e.type === "prompt" && e.prompt.id === "ask-tc3")).prompt;
+	received.length = 0;
+	await call("answer", { id: p3.id, value: { cancel: true, answers: [{ questionIndex: 0 }] } });
+	assert.deepEqual({ ...received[0], requestId: undefined }, { cancel: true, toolCallId: "tc3", requestId: undefined });
+	// Malformed prompt events are ignored.
+	h.events.emit("rpiv:ask-user:prompt", { toolCallId: "tc4", questions: [] });
+	h.events.emit("rpiv:ask-user:prompt", { questions });
+	await new Promise((r) => setTimeout(r, 100));
+	assert.ok(!phone.events.some((e) => e.type === "prompt" && /tc4/.test(e.prompt.id)));
 });

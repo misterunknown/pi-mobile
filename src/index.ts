@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { apnsKeyProblem } from "./apns.ts";
-import { Bridge } from "./bridge.ts";
+import { Bridge, registerAskUser } from "./bridge.ts";
 import { registerHerdrBlocked } from "./herdr.ts";
 import { LOOPBACK_LABEL } from "./expose.ts";
 import { closeProcessHub, type LinkState } from "./link.ts";
@@ -84,6 +84,8 @@ export default function piMobile(pi: ExtensionAPI): void {
 
 	pi.registerFlag("remote", { type: "boolean", description: "Share this session with your phone (pi-mobile)" });
 	registerHerdrBlocked(pi);
+	// ask_user_question (@juicesharp/rpiv-ask-user-question) on the phone too: it speaks on pi's event bus.
+	registerAskUser(pi);
 
 	// Voice (pi-speech): dictation and voice mode in this terminal (alt+m, /dictate; /voice, alt+v), and the
 	// host side of the phone's voice mode.

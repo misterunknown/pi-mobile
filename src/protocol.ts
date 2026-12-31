@@ -44,7 +44,18 @@ export type Item =
 	| { k: "custom"; id: string; customType: string; text: string; ts: number }
 	| { k: "summary"; id: string; kind: "compaction" | "branch"; text: string; ts: number };
 
-export type PromptKind = "select" | "confirm" | "input";
+export type PromptKind = "select" | "confirm" | "input" | "questionnaire";
+
+/**
+ * One question of an `ask_user_question` questionnaire (@juicesharp/rpiv-ask-user-question), as its
+ * `rpiv:ask-user:prompt` event describes it; `preview` comes from the tool call's arguments.
+ */
+export interface PromptQuestion {
+	question: string;
+	header: string;
+	multiSelect: boolean;
+	options: { label: string; description: string; preview?: string }[];
+}
 
 export interface Prompt {
 	id: string;
@@ -54,6 +65,8 @@ export interface Prompt {
 	options?: string[];
 	placeholder?: string;
 	expiresAt?: number;
+	/** `questionnaire` only: every question, answered together. */
+	questions?: PromptQuestion[];
 }
 
 /** Events a bridge publishes; the hub stamps them with `agent` and a hub-wide `seq`. */

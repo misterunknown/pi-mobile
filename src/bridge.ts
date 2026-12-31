@@ -20,6 +20,7 @@ import {
 	type Item,
 	messageToItem,
 	type Prompt,
+	type PromptQuestion,
 	type Status,
 	toolTitle,
 } from "./protocol.ts";
@@ -60,7 +61,8 @@ function activeBridge(): Bridge | undefined {
 
 interface OpenPrompt {
 	prompt: Prompt;
-	answer: (value: unknown) => void;
+	/** Rejects when the answer was refused (a questionnaire's verdict); the prompt then stays open. */
+	answer: (value: unknown) => void | Promise<void>;
 }
 
 interface RunningTool {
@@ -70,6 +72,8 @@ interface RunningTool {
 	output: string;
 	lastSent: number;
 	timer?: NodeJS.Timeout;
+	/** `ask_user_question` only: its arguments carry the option previews its prompt event leaves out. */
+	args?: unknown;
 }
 
 export class Bridge {
@@ -309,7 +313,7 @@ export class Bridge {
 
 	toolStart(id: string, name: string, args: unknown): void {
 		const title = toolTitle(name, args);
-		this.tools.set(id, { id, name, title, output: "", lastSent: 0 });
+		this.tools.set(id, { id, name, title, output: "", lastSent: 0, ...(name === ASK_TOOL ? { args } : {}) });
 		this.emit({ type: "tool_start", id, name, title });
 	}
 
@@ -337,7 +341,9 @@ export class Bridge {
 		// select/confirm/input are mirrored as answerable prompts; others only mark the session as waiting.
 		if (kind === "select" || kind === "confirm" || kind === "input") return;
 		this.terminalPrompt = Math.max(0, this.terminalPrompt + delta);
-		if (delta > 0) {
+		// An ask_user_question dialog (custom UI) is already on the phone as its own answerable prompt.
+		const mirrored = [...this.prompts.values()].some((o) => o.prompt.kind === "questionnaire");
+		if (delta > 0 && !mirrored) {
 			this.emit({ type: "notice", level: "warning", text: `Waiting for input in the terminal${title ? `: ${title}` : ""}` });
 			this.attention("needs you", title ? `In the terminal: ${title}` : "Input needed in the terminal", true);
 		}
@@ -363,10 +369,25 @@ export class Bridge {
 		this.pushInfo();
 	}
 
-	private answer(id: string, value: unknown): { ok: true } {
+	/**
+	 * An `ask_user_question` questionnaire waits in the terminal (`rpiv:ask-user:prompt`): mirror it as one
+	 * answerable prompt. `deliver` hands an answer to the questionnaire and resolves once it took it.
+	 */
+	openQuestionnaire(payload: unknown, deliver: (toolCallId: string, answer: Record<string, unknown>, accepted: () => void) => Promise<void>): void {
+		const q = parseQuestionnaire(payload, (toolCallId) => this.tools.get(toolCallId)?.args);
+		if (!q || this.prompts.has(q.prompt.id)) return;
+		const id = q.prompt.id;
+		this.openPrompt(q.prompt, (value) => deliver(q.toolCallId, value as Record<string, unknown>, () => this.closePrompt(id, "remote", value)));
+	}
+
+	private async answer(id: string, value: unknown): Promise<{ ok: true }> {
 		const open = this.prompts.get(id);
 		if (!open) throw new Error("that question was already answered");
 		const p = open.prompt;
+		if (p.kind === "questionnaire") {
+			await open.answer(questionnaireAnswer(value, p.questions ?? []));
+			return { ok: true };
+		}
 		if (p.kind === "select" && value !== undefined && !(typeof value === "string" && p.options?.includes(value)))
 			throw new Error("not one of the options");
 		if (p.kind === "confirm" && typeof value !== "boolean") throw new Error("expected yes or no");
@@ -630,4 +651,120 @@ async function race<T>(
 		bridge.closePrompt(id, "terminal");
 		throw e;
 	}
+}
+
+// ── ask_user_question ────────────────────────────────────────────────────────────
+//
+// @juicesharp/rpiv-ask-user-question draws its questionnaire as custom terminal UI, which the dialog
+// bridging above cannot mirror. It publishes the questionnaire on pi's event bus instead and takes an
+// answer from there (events.ts in that package: `rpiv:ask-user:*`, stable channel names); the terminal
+// stays open and the first answer wins, as with the other dialogs.
+
+export const ASK_TOOL = "ask_user_question";
+const ASK_PROMPT = "rpiv:ask-user:prompt";
+const ASK_BLOCKED = "rpiv:ask-user:blocked";
+const ASK_ANSWER = "rpiv:ask-user:answer";
+const ASK_RESULT = "rpiv:ask-user:answer-result";
+const ASK_TIMEOUT = 5000;
+const PREVIEW_MAX = 4000;
+const TEXT_MAX = 4000;
+
+interface AskVerdict {
+	ok: boolean;
+	code?: string;
+	reason?: string;
+	requestId?: string;
+}
+
+/** Wires the questionnaire events to whichever bridge is linked in this process. Call once per extension load. */
+export function registerAskUser(pi: ExtensionAPI): void {
+	if (!pi.events) return;
+	const waiting = new Map<string, (v: AskVerdict) => void>();
+	pi.events.on(ASK_RESULT, (data: unknown) => {
+		const v = (data ?? {}) as AskVerdict;
+		const settle = typeof v.requestId === "string" ? waiting.get(v.requestId) : undefined;
+		if (!settle) return;
+		waiting.delete(v.requestId!);
+		settle(v);
+	});
+	const deliver = (toolCallId: string, answer: Record<string, unknown>, accepted: () => void) =>
+		new Promise<void>((resolve, reject) => {
+			const requestId = randomId();
+			const timer = setTimeout(() => {
+				waiting.delete(requestId);
+				reject(new Error("pi didn't take the answer. Answer it in the terminal."));
+			}, ASK_TIMEOUT);
+			waiting.set(requestId, (v) => {
+				clearTimeout(timer);
+				if (!v.ok) return reject(new Error(askError(v)));
+				// Close it now, before the questionnaire's own "no longer waiting" arrives, so it counts as answered here.
+				accepted();
+				resolve();
+			});
+			pi.events.emit(ASK_ANSWER, { ...answer, toolCallId, requestId });
+		});
+	pi.events.on(ASK_PROMPT, (data: unknown) => activeBridge()?.openQuestionnaire(data, deliver));
+	pi.events.on(ASK_BLOCKED, (data: unknown) => {
+		const d = (data ?? {}) as { active?: unknown; toolCallId?: unknown };
+		if (d.active === false && typeof d.toolCallId === "string") activeBridge()?.closePrompt(askPromptId(d.toolCallId), "terminal");
+	});
+}
+
+const askPromptId = (toolCallId: string) => `ask-${toolCallId}`;
+
+function askError(v: AskVerdict): string {
+	if (v.code === "not_found") return "that question was already answered";
+	if (v.code === "unsupported_host") return "Answer this one in the terminal.";
+	if (v.code === "invalid_answer") return `That answer doesn't fit the questions: ${v.reason ?? "check every question"}`;
+	return `pi couldn't read that answer${v.reason ? `: ${v.reason}` : ""}`;
+}
+
+/** The prompt event as a phone prompt; previews from the tool call's arguments (`argsOf`). Undefined when malformed. */
+export function parseQuestionnaire(payload: unknown, argsOf: (toolCallId: string) => unknown): { toolCallId: string; prompt: Prompt } | undefined {
+	const d = payload as { toolCallId?: unknown; questions?: unknown } | undefined;
+	if (!d || typeof d.toolCallId !== "string" || !Array.isArray(d.questions) || !d.questions.length) return undefined;
+	const args = argsOf(d.toolCallId) as { questions?: { options?: { preview?: unknown }[] }[] } | undefined;
+	const questions: PromptQuestion[] = [];
+	for (const [i, q] of (d.questions as any[]).entries()) {
+		if (!q || typeof q.question !== "string" || !Array.isArray(q.options) || !q.options.length) return undefined;
+		questions.push({
+			question: q.question,
+			header: typeof q.header === "string" ? q.header : "",
+			multiSelect: q.multiSelect === true,
+			options: q.options.map((o: any, j: number) => {
+				const raw = o?.hasPreview ? args?.questions?.[i]?.options?.[j]?.preview : undefined;
+				const preview = typeof raw === "string" ? raw.replace(/\r\n?/g, "\n") : "";
+				return {
+					label: String(o?.label ?? ""),
+					description: typeof o?.description === "string" ? o.description : "",
+					...(preview ? { preview: preview.length > PREVIEW_MAX ? `${preview.slice(0, PREVIEW_MAX)}\n…` : preview } : {}),
+				};
+			}),
+		});
+	}
+	const title = questions.length === 1 ? questions[0].question : `${questions.length} questions: ${questions.map((q) => q.header || q.question).join(" · ")}`;
+	return { toolCallId: d.toolCallId, prompt: { id: askPromptId(d.toolCallId), kind: "questionnaire", title, questions } };
+}
+
+/**
+ * What a phone may send for a questionnaire, copied field by field (it never names the tool call itself):
+ * `{ cancel: true }` or `{ answers: [{ questionIndex, optionIndexes?, text?, notes? }], globalNote? }`.
+ * The questionnaire validates the rest strictly and all-or-nothing.
+ */
+export function questionnaireAnswer(value: unknown, questions: readonly PromptQuestion[]): Record<string, unknown> {
+	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("expected answers");
+	const v = value as { cancel?: unknown; answers?: unknown; globalNote?: unknown };
+	if (v.cancel === true) return { cancel: true };
+	if (!Array.isArray(v.answers)) throw new Error("expected answers");
+	const text = (s: unknown) => (typeof s === "string" && s.trim() ? s.trim().slice(0, TEXT_MAX) : undefined);
+	const answers = v.answers.map((a: any) => {
+		const i = a?.questionIndex;
+		if (!Number.isInteger(i) || i < 0 || i >= questions.length) throw new Error("not one of the questions");
+		const picked = Array.isArray(a.optionIndexes) ? a.optionIndexes.filter((n: unknown) => Number.isInteger(n)) : undefined;
+		const own = text(a.text);
+		const notes = text(a.notes);
+		return { questionIndex: i, ...(picked?.length ? { optionIndexes: picked } : {}), ...(own ? { text: own } : {}), ...(notes ? { notes } : {}) };
+	});
+	const note = text(v.globalNote);
+	return { answers, ...(note ? { globalNote: note } : {}) };
 }

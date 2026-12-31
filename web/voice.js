@@ -992,7 +992,8 @@
 				eyebrow("pi asks"),
 				el("div", "ptitle", p.title),
 				...(p.message ? [el("div", "pmsg", p.message)] : []),
-				...(acts.children.length ? [acts] : [el("p", "grace-left", "Say your answer.")]),
+				// A questionnaire (ask_user_question) is answered on its card in the app, not by voice.
+				...(acts.children.length ? [acts] : [el("p", "grace-left", p.kind === "questionnaire" ? "Answer it on the screen." : "Say your answer.")]),
 			);
 			box.hidden = false;
 		}
@@ -1873,6 +1874,7 @@
 				}
 				if (prompts.length) {
 					const p = prompts[0];
+					if (p.kind === "questionnaire") return this.speak("That one needs the screen. End voice mode to answer it.");
 					if (/more options/.test(V.norm(text)) && p.kind === "select") return this.speak(V.speakPrompt(p, ++this.optionPage));
 					const r = V.answerFor(p, text);
 					if (r.needConfirm) return this.speak(`To be safe: say "yes, ${r.needConfirm}" to go ahead, or no.`);

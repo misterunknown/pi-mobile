@@ -1200,6 +1200,7 @@
 	}
 
 	function promptNode(p) {
+		if (p.kind === "questionnaire") return questionnaireNode(p);
 		const card = el("div", "prompt");
 		card.setAttribute("role", "group");
 		card.setAttribute("aria-label", `pi asks: ${p.title}`);
@@ -1265,6 +1266,122 @@
 			tick();
 		}
 		card.appendChild(foot);
+		return card;
+	}
+
+	/**
+	 * ask_user_question (@juicesharp/rpiv-ask-user-question): every question on one card. One
+	 * single-choice question answers on the tap, like a select; otherwise pick per question, then Submit.
+	 * Each question also takes your own words instead (single choice) or as well (several).
+	 */
+	function questionnaireNode(p) {
+		const qs = p.questions || [];
+		const quick = qs.length === 1 && !qs[0].multiSelect;
+		const card = el("div", "prompt questionnaire");
+		card.setAttribute("role", "group");
+		card.setAttribute("aria-label", `pi asks: ${p.title}`);
+		const eyebrow = el("div", "eyebrow");
+		eyebrow.append(icon("alert"), quick && qs[0].header ? `pi asks · ${qs[0].header}` : "pi asks");
+		card.append(eyebrow, el("div", "ptitle", quick ? qs[0].question : `${qs.length} questions`));
+		const picks = qs.map(() => new Set());
+		const own = qs.map(() => "");
+		const lock = (on) => card.querySelectorAll("button,input").forEach((b) => (b.disabled = on));
+		const answer = async (value) => {
+			lock(true);
+			answered.set(p.id, true);
+			try {
+				await call("answer", { id: p.id, value });
+			} catch (e) {
+				answered.delete(p.id);
+				toast(e.message, "error");
+				lock(false);
+				update();
+			}
+		};
+		// What each question needs before Submit: single choice one option or your words, several at least one of either.
+		const done = (q, i) => (q.multiSelect ? picks[i].size > 0 || !!own[i].trim() : (picks[i].size === 1) !== !!own[i].trim());
+		const entries = () =>
+			qs.map((_q, i) => ({
+				questionIndex: i,
+				...(picks[i].size ? { optionIndexes: [...picks[i]].sort((a, b) => a - b) } : {}),
+				...(own[i].trim() ? { text: own[i].trim() } : {}),
+			}));
+		const optionButtons = [];
+		const submit = el("button", "primary", quick ? "Send" : "Submit");
+		const update = () => {
+			for (const { b, i, n } of optionButtons) if (!quick) b.setAttribute("aria-pressed", String(picks[i].has(n)));
+			submit.disabled = !qs.every(done);
+		};
+		qs.forEach((q, i) => {
+			const block = el("div", "qblock");
+			block.setAttribute("role", "group");
+			block.setAttribute("aria-label", q.question);
+			if (!quick) {
+				if (q.header) block.appendChild(el("div", "qtag", q.header));
+				block.appendChild(el("div", "qtext", q.question));
+				block.appendChild(el("div", "qhint", q.multiSelect ? "Pick any that apply" : "Pick one"));
+			}
+			const act = el("div", "pact col");
+			q.options.forEach((o, n) => {
+				const b = el("button", "opt");
+				const text = el("span", "otext");
+				text.appendChild(el("span", "olabel", o.label));
+				if (o.description) text.appendChild(el("span", "odesc", o.description));
+				b.append(text, quick ? icon("chev-right") : icon("check", "ocheck"));
+				b.onclick = () => {
+					if (quick) return answer({ answers: [{ questionIndex: 0, optionIndexes: [n] }] });
+					if (q.multiSelect) picks[i].has(n) ? picks[i].delete(n) : picks[i].add(n);
+					else {
+						const had = picks[i].has(n);
+						picks[i].clear();
+						if (!had) picks[i].add(n);
+						// One choice: an option replaces your own words.
+						if (picks[i].size && own[i]) {
+							own[i] = "";
+							input.value = "";
+						}
+					}
+					update();
+				};
+				optionButtons.push({ b, i, n });
+				act.appendChild(b);
+				if (o.preview) {
+					const d = el("details", "qpreview");
+					const s = el("summary");
+					s.append(icon("eye", "sm"), `Preview · ${o.label}`);
+					d.append(s, el("pre", "", o.preview));
+					act.appendChild(d);
+				}
+			});
+			block.appendChild(act);
+			const input = el("input");
+			input.placeholder = q.multiSelect ? "Add your own answer" : "Or type your own answer";
+			input.setAttribute("aria-label", `Your own answer: ${q.question}`);
+			input.enterKeyHint = qs.length === 1 ? "send" : "next";
+			input.oninput = () => {
+				own[i] = input.value;
+				// One choice: your own words replace a picked option.
+				if (!q.multiSelect && input.value.trim()) picks[i].clear();
+				update();
+			};
+			input.onkeydown = (e) => {
+				if (e.key === "Enter" && !submit.disabled) submit.click();
+			};
+			block.appendChild(input);
+			card.appendChild(block);
+		});
+		submit.onclick = () => answer({ answers: entries() });
+		const decline = el("button", "", "Decline");
+		decline.setAttribute("aria-label", "Decline: pi is told you didn't answer");
+		decline.onclick = () => answer({ cancel: true });
+		const foot = el("div", "pfoot");
+		foot.append(icon("terminal"), el("span", "", "Also open in the terminal · first answer wins"));
+		card.appendChild(foot);
+		// Last, and sticky: a long questionnaire scrolls inside the question area, Submit stays in reach.
+		const act = el("div", "pact qsubmit");
+		act.append(submit, decline);
+		card.appendChild(act);
+		update();
 		return card;
 	}
 

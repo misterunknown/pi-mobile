@@ -86,6 +86,8 @@
 	 *   { unclear: true } when the reply did not answer the question.
 	 */
 	function answerFor(prompt, text) {
+		// ask_user_question: several questions, answered on the screen only.
+		if (prompt.kind === "questionnaire") return { unclear: true };
 		const t = stripLead(norm(text));
 		if (prompt.kind === "confirm") {
 			if (NO.test(t)) return { value: false };
@@ -157,6 +159,7 @@
 			const rest = o.length > page * 2 + 2 ? ` Or say "more options". There are ${o.length}.` : "";
 			return `${page ? "" : `${q} `}${named.join(". ")}.${rest}`;
 		}
+		if (prompt.kind === "questionnaire") return `${q}. Answer it on the screen.`;
 		return `${q} What should I answer?`;
 	}
 

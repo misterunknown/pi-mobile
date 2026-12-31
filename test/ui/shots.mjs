@@ -248,6 +248,19 @@ async function session(theme, width, flow) {
 			await say("pick");
 			await shot("09-select");
 			await step("pick", () => tap(".prompt .pact button"));
+			// ask_user_question: several questions on one card, then a single one answered on the tap.
+			await say("quiz");
+			await shot("09b-questionnaire");
+			await step("questionnaire", async () => {
+				await tap(".prompt.questionnaire .opt", "Grid");
+				await tap(".prompt.questionnaire .opt", "Tests");
+				await tap(".prompt.questionnaire details.qpreview > summary");
+				await shot("09c-questionnaire-picked");
+				await tap(".prompt.questionnaire .pact button.primary", "Submit");
+			});
+			await say("quiz1");
+			await shot("09d-questionnaire-one");
+			await step("questionnaire-one", () => tap(".prompt.questionnaire .opt", "Keep both"));
 			await say("done");
 			await step("menu", async () => {
 				await tap("#menuBtn");

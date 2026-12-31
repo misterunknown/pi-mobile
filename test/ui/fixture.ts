@@ -355,6 +355,49 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 		prompts.set("f-api", [p]);
 		emit(api, { type: "prompt", prompt: p });
 	}
+	// ask_user_question: two questions (one with previews, one with several answers), or a single one.
+	if (cmd === "quiz" || cmd === "quiz1") {
+		const questions =
+			cmd === "quiz"
+				? [
+						{
+							question: "Which layout should the settings page use?",
+							header: "Layout",
+							multiSelect: false,
+							options: [
+								{ label: "Grid", description: "Cards in two columns", preview: "┌──────────┐ ┌──────────┐\n│ Name     │ │ Email    │\n│ [Alex  ] │ │ [a@x.io] │\n└──────────┘ └──────────┘" },
+								{ label: "List", description: "One setting per row" },
+							],
+						},
+						{
+							question: "Which checks should run before the PR?",
+							header: "Checks",
+							multiSelect: true,
+							options: [
+								{ label: "Lint", description: "Biome on the changed files" },
+								{ label: "Tests", description: "The unit tests" },
+								{ label: "Screenshots", description: "npm run shots" },
+							],
+						},
+					]
+				: [
+						{
+							question: "The branch has diverged from main. What should I do?",
+							header: "Branch",
+							multiSelect: false,
+							options: [
+								{ label: "Rebase", description: "Replay the 3 commits on top of main" },
+								{ label: "Merge", description: "Merge main into the branch" },
+								{ label: "Keep both", description: "Leave it; I'll decide later" },
+							],
+						},
+					];
+		const p = { id: `pq${Date.now()}`, kind: "questionnaire", title: questions.length === 1 ? questions[0].question : `${questions.length} questions: ${questions.map((q) => q.header).join(" · ")}`, questions };
+		prompts.set("f-api", [p]);
+		api.info = { ...api.info, status: "waiting" };
+		emit(api, { type: "info", info: api.info });
+		emit(api, { type: "prompt", prompt: p });
+	}
 	if (cmd === "done") {
 		emit(api, { type: "tool_end", id: "t9", isError: false });
 		emit(api, { type: "item", item: { k: "tool", id: "t9", name: "bash", output: "https://github.com/acme/api/pull/918", isError: false, truncated: false, ts: Date.now() } });
@@ -379,4 +422,4 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
 const links = hub.createPairing().links;
 console.log(`pi-mobile UI fixture on port ${port}. Pair:`);
 for (const l of links) console.log(`  ${l.label}: ${l.url}`);
-console.log("stdin: work | ask | pick | done | quiet | lose | pair | box | box again | box off | box on");
+console.log("stdin: work | ask | pick | quiz | quiz1 | done | quiet | lose | pair | box | box again | box off | box on");
